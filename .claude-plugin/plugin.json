@@ -1,0 +1,8 @@
+{
+  "name": "agent-flow",
+  "version": "0.1.5",
+  "description": "Epic planner, coordinator, and ticket-implementer flow: plan an epic into tickets, implement each in its own worktree, and drive it through a QA tool to merge. Project facts live in .claude/agent-flow.json.",
+  "author": { "name": "Shane McCarron" },
+  "license": "MIT",
+  "keywords": ["agents", "epic", "worktree", "gitlab", "jira", "qa"]
+}

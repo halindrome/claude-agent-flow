@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# post-merge: tidy up after a change request merged.
+#   post-merge --target T --cr N [--worktree WT] [--net NAME] [--progress-log FILE] [--remove-clone] [--root DIR]
+# - Confirms the CR is merged, and refuses a protected source branch.
+# - WT, the implementer's checkout, is removed only when it is clean:
+#     a linked worktree: `worktree remove --force` through ITS OWN repo (a submodule's worktree
+#       lives in the parent's .git/modules/<sub>, not in the checkout's repo);
+#     a standalone clone: only with --remove-clone, and only with nothing unpushed and no stash.
+#   The shared checkout and the project root are never removed.
+# - The QA tool removes its own round leftovers (qa cleanup); never removed here.
+# - --net: tears down the ticket's isolated network. --progress-log: deletes that one file.
+# - The shared checkout goes back to its declared branch (.branchconfig.yaml when
+#   branches.topology is branchconfig, else the CR's target branch) ONLY if it sits on the merged
+#   branch; if another round holds it, it is left alone.
+# - Deletes the merged branch locally and on origin, if still there.
+# Tracker transitions stay with the coordinator. One JSON line. Exit 2 on refusal.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+ROOT="" T="" N="" WT="" NET="" PLOG="" RMCLONE=0
+while [ $# -gt 0 ]; do case $1 in
+  --root) ROOT=$2; shift;; --target) T=$2; shift;; --cr) N=$2; shift;; --worktree) WT=$2; shift;;
+  --net) NET=$2; shift;; --progress-log) PLOG=$2; shift;; --remove-clone) RMCLONE=1;;
+  *) af_die "unknown argument: $1";; esac; shift; done
+[ -n "$T" ] && [ -n "$N" ] || af_die "usage: post-merge --target T --cr N [--worktree WT] [--net NAME] [--progress-log F] [--remove-clone]"
+af_init "$ROOT"; . "$AF_LIB/forge.sh"; af_forge_load; . "$AF_LIB/qa.sh"; af_qa_load
+TP=$(af_target_dir "$T") || af_fail "$TP"; TP=$(cd "$TP" && pwd -P)
+cr=$(af_forge_cr_get "$TP" "$N") || af_die "CR #$N fetch failed"
+[ "$(jq -r .state <<<"$cr")" = merged ] || af_die "CR #$N is not merged"
+src=$(jq -r .source_branch <<<"$cr"); into=$(jq -r .target_branch <<<"$cr")
+mc=$(jq -r .merge_commit <<<"$cr"); srcsha=$(jq -r .head_sha <<<"$cr")
+af_is_protected "$src" && af_die "source branch $src is protected; not deleting anything"
+
+# --- the implementer's checkout ---------------------------------------------------------------
+wt=none
+if [ -n "$WT" ] && [ -d "$WT" ]; then
+  W=$(cd "$WT" && pwd -P)
+  if [ "$W" = "$TP" ] || [ "$W" = "$(cd "$AF_ROOT" && pwd -P)" ]; then wt=refused-shared-checkout
+  elif [ -n "$(git -C "$W" status --porcelain 2>/dev/null)" ]; then wt=dirty-kept
+  else
+    gd=$(cd "$W" && cd "$(git rev-parse --git-dir)" && pwd -P); cd_=$(cd "$W" && cd "$(git rev-parse --git-common-dir)" && pwd -P)
+    if [ "$gd" != "$cd_" ]; then
+      # --force after our own clean check: git refuses a plain remove on a tree holding submodules
+      if git --git-dir="$cd_" worktree remove --force "$W" 2>/dev/null; then wt=removed; else wt=remove-failed; fi
+    elif [ $RMCLONE = 0 ]; then wt=clone-kept
+    elif [ -n "$(git -C "$W" log --branches --not --remotes --oneline 2>/dev/null)" ] || [ -n "$(git -C "$W" stash list)" ]; then
+      wt=clone-kept-unpushed
+    else rm -rf "$W" && wt=clone-removed || wt=remove-failed; fi
+  fi
+fi
+
+QA_CHECKOUT=$TP; qc=$(af_qa_cleanup 2>/dev/null) || true
+jq -e . >/dev/null 2>&1 <<<"$qc" || qc='{"removed":[],"kept":[],"error":"qa cleanup failed"}'
+
+net=none
+if [ -n "$NET" ]; then
+  h=$(bash "$(dirname "$0")/hook" --name isolated-network --verb teardown --net "$NET") && net=removed || net="failed: $h"
+fi
+plog=none; if [ -n "$PLOG" ] && [ -f "$PLOG" ]; then rm -f "$PLOG" && plog=removed; fi
+
+# --- the shared checkout ----------------------------------------------------------------------
+cur=$(git -C "$TP" rev-parse --abbrev-ref HEAD); co="left:$cur"
+if [ "$cur" = "$src" ] || { [ "$cur" = HEAD ] && [ "$(git -C "$TP" rev-parse HEAD)" = "$srcsha" ]; }; then
+  want=$into
+  if [ "$(af_get branches.topology)" = branchconfig ] && [ "$TP" != "$(cd "$AF_ROOT" && pwd -P)" ]; then
+    rel=${TP#"$(cd "$AF_ROOT" && pwd -P)"/}
+    want=$(awk -v s="$rel:" '$1 == s {f=1; next} f && /^  [^ ]/ {exit} f && $1 == "branch:" {print $2; exit}' "$AF_ROOT/.branchconfig.yaml" 2>/dev/null)
+    [ -n "$want" ] || af_die "no branch for $rel in .branchconfig.yaml"
+  fi
+  if git -C "$TP" switch -q "$want" 2>/dev/null && git -C "$TP" pull -q --ff-only 2>/dev/null; then co="reset:$want"; else co="reset-failed:$want"; fi
+fi
+
+# Branches go only if they hold nothing past the merged head: a follow-up commit (pushed after the
+# merge, or left in a removed worktree) must survive.
+git -C "$TP" fetch -q origin "$into" 2>/dev/null   # brings the merged head's objects for the check
+lb=absent
+if git -C "$TP" show-ref -q --verify "refs/heads/$src"; then
+  if [ "$(git -C "$TP" rev-parse --abbrev-ref HEAD)" = "$src" ]; then lb=kept-checked-out
+  elif ! git -C "$TP" cat-file -e "$srcsha^{commit}" 2>/dev/null; then lb=kept-unverified
+  elif ! git -C "$TP" merge-base --is-ancestor "refs/heads/$src" "$srcsha"; then lb=kept-ahead
+  elif git -C "$TP" branch -q -D "$src" 2>/dev/null; then lb=deleted; else lb=delete-failed; fi
+fi
+rb=absent
+if git -C "$TP" ls-remote --exit-code --heads origin "$src" >/dev/null 2>&1; then
+  if git -C "$TP" push -q --force-with-lease="refs/heads/$src:$srcsha" origin ":refs/heads/$src" 2>/dev/null; then rb=deleted
+  else rb=kept-moved-or-refused; fi
+fi
+jq -nc --arg mc "$mc" --arg w "$wt" --argjson q "$qc" --arg n "$net" --arg pl "$plog" --arg l "$lb" --arg r "$rb" \
+  --arg c "$co@$(git -C "$TP" rev-parse --short HEAD)" \
+  '{merged:true, merge_commit:$mc, worktree:$w, qa_cleanup:{removed:(($q.removed // [])|length), kept:($q.kept // []), error:($q.error // null)},
+    network:$n, progress_log:$pl, local_branch:$l, remote_branch:$r, checkout:$c}'

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# hook: named pre-test hooks that targets list in test.pre.
+#   hook --name docker-alive --verb setup|teardown
+#   hook --name isolated-network --verb setup|teardown --net NAME
+#   hook --list        the built-in hook names, one per line (doctor checks test.pre against it)
+# docker-alive: the docker daemon answers within 15 s. Never skip tests when it does not: report
+#   the block (a hung daemon once let an implementer report tests it never ran).
+# isolated-network: this ticket's own docker network, recreated fresh; teardown removes it.
+#   It NEVER prunes: other implementers' networks would go with it.
+# One JSON line: {hook, verb, ok, blocked?, detail?}. Exit 0 ok, 4 blocked (report it, don't
+# work around it), 2 usage or an unexpected error.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+NAME="" VERB="" NET=""
+HOOKS="docker-alive isolated-network"
+[ "${1:-}" = --list ] && { printf '%s\n' $HOOKS; exit 0; }   # doctor checks configured names against this
+while [ $# -gt 0 ]; do case $1 in
+  --name) NAME=$2; shift;; --verb) VERB=$2; shift;; --net) NET=$2; shift;;
+  *) af_die "unknown argument: $1";; esac; shift; done
+case $VERB in setup|teardown) ;; *) af_die "usage: hook --name N --verb setup|teardown [--net NAME]";; esac
+
+res() { # ok [blocked] [detail]
+  jq -nc --arg h "$NAME" --arg v "$VERB" --argjson ok "$1" --arg b "${2:-}" --arg d "${3:-}" \
+    '{hook:$h, verb:$v, ok:$ok} + (if $b=="" then {} else {blocked:$b} end) + (if $d=="" then {} else {detail:$d} end)'
+}
+
+case $NAME in
+  docker-alive)
+    [ "$VERB" = teardown ] && { res true; exit 0; }
+    if v=$(af_timeout 15 docker info --format '{{.ServerVersion}}' 2>&1); then res true "" "docker $v"; exit 0; fi
+    res false docker "docker did not answer within 15 s: ${v:0:200}"; exit 4 ;;
+  isolated-network)
+    printf %s "$NET" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$' || af_die "isolated-network needs --net NAME (letters, digits, _ . -)"
+    af_timeout 30 docker network rm "$NET" >/dev/null 2>&1   # only OUR network; absent is fine
+    [ "$VERB" = teardown ] && { res true; exit 0; }
+    if e=$(af_timeout 30 docker network create "$NET" 2>&1); then res true "" "$NET"; exit 0; fi
+    case $e in
+      *"address pool"*|*"available, non-overlapping"*|*"Pool overlaps"*)
+        res false docker-networks "network address pool exhausted: ask for a prune once no tests are running"; exit 4 ;;
+    esac
+    res false "" "docker network create failed: ${e:0:200}"; exit 2 ;;
+  *) af_die "unknown hook: $NAME ($HOOKS)" ;;
+esac

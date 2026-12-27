@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# cr-create: open a change request (GitLab MR / GitHub PR), or update the open one.
+#   cr-create --target T --source BRANCH --into BRANCH --title TEXT --description-file F [--root DIR]
+# T is a configured target name or an absolute checkout path (a worktree or a clone).
+# Idempotent: an open CR from BRANCH gets its description replaced from F, not a second CR.
+# One JSON line: the CR plus {existed, description_updated}. Exit 2 on failure.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+ROOT="" T="" SRC="" INTO="" TITLE="" DESC=""
+while [ $# -gt 0 ]; do case $1 in
+  --root) ROOT=$2; shift;; --target) T=$2; shift;; --source) SRC=$2; shift;; --into) INTO=$2; shift;;
+  --title) TITLE=$2; shift;; --description-file) DESC=$2; shift;;
+  *) af_die "unknown argument: $1";; esac; shift; done
+[ -n "$T" ] && [ -n "$SRC" ] && [ -n "$INTO" ] && [ -n "$TITLE" ] && [ -n "$DESC" ] ||
+  af_die "usage: cr-create --target T --source B --into B --title S --description-file F [--root DIR]"
+[ -f "$DESC" ] || af_die "description file not found: $DESC"
+af_init "$ROOT"; . "$AF_LIB/forge.sh"; af_forge_load
+D=$(af_target_dir "$T") || af_fail "$D"
+
+existing() { af_forge_cr_find_open "$D" "$SRC"; }
+ex=$(existing) || af_die "CR lookup failed"
+if [ -n "$ex" ]; then
+  n=$(jq -r .number <<<"$ex")
+  af_forge_cr_set_description "$D" "$n" "$DESC" || af_die "CR #$n exists; description update failed"
+  jq -c '. + {existed:true, description_updated:true}' <<<"$ex"; exit 0
+fi
+if cr=$(af_forge_cr_create "$D" "$SRC" "$INTO" "$TITLE" "$DESC"); then
+  jq -c '. + {existed:false, description_updated:false}' <<<"$cr"; exit 0
+fi
+# the create may have landed before the timeout fired: look again before failing
+ex=$(existing) || true
+[ -n "$ex" ] && { jq -c '. + {existed:true, description_updated:false}' <<<"$ex"; exit 0; }
+af_die "CR create failed or timed out"

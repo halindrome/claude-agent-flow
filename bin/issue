@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# issue: the flow's tracker operations on Jira, GitHub issues, or GitLab issues (tracker.kind).
+# See lib/tracker.sh and docs/TRACKERS.md.
+#   issue get        --key K [--comments]    --comments adds comments:[{author,created,body}]
+#   issue children   --key K                 [{key,title,status}]: the issues whose parent is K
+#   issue create     --title T --body-file F [--target NAME] [--status NAME] [--parent K]
+#                    [--blocked-by K]... [--label L]... [--fields JSON]
+#       --fields (Jira only): an object merged into the new issue's fields, e.g.
+#       '{"fixVersions":[{"name":"1.2"}]}'. It cannot override project, summary, or the other
+#       fields create sets itself. GitHub/GitLab refuse it: they have no such fields.
+#   issue comment    --key K --body-file F       -> {key, id, url}; Jira bodies are wiki markup
+#   issue link       --blocker A --blocked B     A blocks B (idempotent)
+#   issue transition --key K --to NAME [--close]
+# Every command: [--root DIR]. Keys: Jira ABC-12 (or a bare 12 in tracker.project); GitHub and
+# GitLab 12 or #12. One JSON line (the issue) on stdout.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+[ $# -ge 1 ] || af_die "usage: issue get|children|create|comment|link|transition [flags]"
+OP=$1; shift
+ROOT="" K="" TITLE="" BF="" TGT="" ST="" PAR="" A="" B="" TO="" CLOSE=0 CMT=0 FLD=""; BLK=(); LBL=()
+while [ $# -gt 0 ]; do case $1 in
+  --root) ROOT=$2; shift;; --key) K=$2; shift;; --title) TITLE=$2; shift;;
+  --body-file) BF=$2; shift;; --target) TGT=$2; shift;; --status) ST=$2; shift;;
+  --parent) PAR=$2; shift;; --blocked-by) BLK+=("$2"); shift;; --label) LBL+=("$2"); shift;;
+  --blocker) A=$2; shift;; --blocked) B=$2; shift;; --to) TO=$2; shift;; --close) CLOSE=1;; --comments) CMT=1;; --fields) FLD=$2; shift;;
+  *) af_die "unknown argument: $1";; esac; shift; done
+af_init "$ROOT"; . "$AF_LIB/tracker.sh"; af_tracker_load
+
+# run an adapter op; on failure the adapter's own stderr becomes the error
+run() {
+  local e; e=$(mktemp)
+  if "$@" 2>"$e"; then rm -f "$e"; return 0; fi
+  local m; m=$(tr '\n' ' ' <"$e" | sed 's/ *$//'); rm -f "$e"; af_die "issue $OP failed${m:+: $m}"
+}
+# keys are checked here, in the main shell, so a bad one exits with its JSON error
+for v in K PAR A B; do [ -z "${!v}" ] || { af_tr_key "${!v}" || af_die "not a $AF_TRACKER issue key: ${!v}"; printf -v "$v" %s "$AF_TR_KEY"; }; done
+BJ='[]'; for b in ${BLK[@]+"${BLK[@]}"}; do af_tr_key "$b" || af_die "not a $AF_TRACKER issue key: $b"; BJ=$(jq -c --arg k "$AF_TR_KEY" '. + [$k]' <<<"$BJ"); done
+
+case $OP in
+  get) [ -n "$K" ] || af_die "issue get: missing --key"
+    if [ $CMT = 0 ]; then run af_tr_get "$K"
+    else I=$(run af_tr_get "$K") || { printf '%s\n' "$I"; exit 1; }
+         C=$(run af_tr_comments "$K") || { printf '%s\n' "$C"; exit 1; }
+         jq -c --argjson c "$C" '. + {comments:$c}' <<<"$I"; fi ;;
+  children) [ -n "$K" ] || af_die "issue children: missing --key"; run af_tr_children "$K" ;;
+  create)
+    [ -n "$TITLE" ] && [ -f "$BF" ] || af_die "issue create: needs --title and an existing --body-file"
+    if [ -n "$FLD" ]; then jq -e 'type == "object"' <<<"$FLD" >/dev/null 2>&1 || af_die "issue create: --fields must be a JSON object"; fi
+    export AF_TR_FIELDS=$FLD
+    run af_tr_create "$TITLE" "$(cat "$BF")" "$TGT" "$ST" "$PAR" "$(jq -nc '$ARGS.positional' --args ${LBL[@]+"${LBL[@]}"})" "$BJ" ;;
+  comment) [ -n "$K" ] && [ -f "$BF" ] || af_die "issue comment: needs --key and an existing --body-file"
+    run af_tr_comment "$K" "$(cat "$BF")" ;;
+  link) [ -n "$A" ] && [ -n "$B" ] || af_die "issue link: needs --blocker and --blocked"
+    [ "$A" != "$B" ] || af_die "an issue cannot block itself"
+    run af_tr_link "$A" "$B" ;;
+  transition) [ -n "$K" ] && [ -n "$TO" ] || af_die "issue transition: needs --key and --to"
+    run af_tr_transition "$K" "$TO" "$CLOSE" ;;
+  *) af_die "unknown issue command: $OP" ;;
+esac

@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# qa: the flow's QA operations, through the adapter named by config qa.adapter.
+#
+#   qa start     --target T --cr N [--checkout DIR] [--ticket KEY]
+#       Starts a round (qa-panel: preflight). DIR is the checkout the round runs in: the ticket's
+#       worktree for a single repo, or a submodule checkout for a target the QA tool knows by
+#       name. Honour `outcome`: ok = go on, ask = ask the user, stop/error = stop.
+#       `branch_moved: true` means the tool pushed to the branch: CI must be awaited again.
+#   qa post-note --cr N --scratch Q --note PATH [--fixes-file F] [--fix-commit SHA]...
+#       Posts the round note as the QA agent and checks the author. Exit 1 = wrong author.
+#   qa gate      --cr N --scratch Q --round-blocking true|false [--approve] [--merge]
+#                [--schema-ack B] [--deferred-exit B] [--deferred-note-url U]
+#       Gate only by default. --approve approves as the QA agent, pinned to the gated sha.
+#       --merge (needs --approve) merges pinned to it, only into a branch config allows
+#       (autonomy.may_merge_into, never branches.protected). Exit 0 / 1 refused / 2 action failed.
+#   qa cleanup   --checkout DIR
+#       Removes finished rounds' leftovers on DIR (the QA tool decides what is finished).
+# Every command: [--root DIR]. One JSON line on stdout.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+[ $# -ge 1 ] || af_die "usage: qa start|post-note|gate|cleanup [flags]"
+OP=$1; shift
+ROOT="" QA_TARGET="" QA_CR="" QA_CHECKOUT="" QA_TICKET="" QA_SCRATCH="" QA_NOTE="" QA_FIXES="" QA_RB=""
+QA_APPROVE=0 QA_MERGE=0; QA_SHAS=(); QA_GATE_ARGS=()
+while [ $# -gt 0 ]; do case $1 in
+  --root) ROOT=$2; shift;; --target) QA_TARGET=$2; shift;; --cr) QA_CR=$2; shift;;
+  --checkout) QA_CHECKOUT=$2; shift;; --ticket) QA_TICKET=$2; shift;; --scratch) QA_SCRATCH=$2; shift;;
+  --note) QA_NOTE=$2; shift;; --fixes-file) QA_FIXES=$2; shift;; --fix-commit) QA_SHAS+=("$2"); shift;;
+  --round-blocking) QA_RB=$2; shift;; --approve) QA_APPROVE=1;; --merge) QA_MERGE=1;;
+  --schema-ack|--deferred-exit|--deferred-note-url) QA_GATE_ARGS+=("$1" "$2"); shift;;
+  *) af_die "unknown argument: $1";; esac; shift; done
+need() { local p v; for p in "$@"; do v=${p%%:*}; [ -n "${!v}" ] || af_die "qa $OP: missing --${p#*:}"; done; }
+case $OP in
+  start) need QA_TARGET:target QA_CR:cr ;;
+  post-note) need QA_CR:cr QA_SCRATCH:scratch QA_NOTE:note ;;
+  gate) need QA_CR:cr QA_SCRATCH:scratch QA_RB:round-blocking ;;
+  cleanup) need QA_CHECKOUT:checkout ;;
+  *) af_die "unknown qa command: $OP" ;;
+esac
+af_init "$ROOT"; . "$AF_LIB/forge.sh"; af_forge_load; . "$AF_LIB/qa.sh"; af_qa_load
+case $OP in
+  start) af_qa_start ;; post-note) af_qa_post_note ;; gate) af_qa_gate ;; cleanup) af_qa_cleanup ;;
+esac

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Stub for glab / gh / docker / curl / git-free network tools. Symlinked under each name.
+# $STUB_DIR/rules, one per line:  GLOB<TAB>RESPONSES<TAB>EXIT
+#   GLOB is matched (shell glob) against "<name> <args...>"; the FIRST matching rule wins.
+#   RESPONSES: comma-separated files in $STUB_DIR, served in order on repeated calls (the last one
+#   repeats); "-" = no output; "!N" = no output and exit N (a failure among successes). EXIT defaults to 0.
+# Every call is appended to $STUB_DIR/calls. A call no rule matches goes to $STUB_DIR/unmatched
+# and exits 97, so a test can assert nothing reached an unstubbed path.
+name=$(basename "$0"); call="$name $*"
+printf '%s\n' "$call" >>"$STUB_DIR/calls"
+# exact argv, NUL-separated, one file per call in order (bodies span lines; the calls log can't hold them)
+seq=$(( $(cat "$STUB_DIR/seq" 2>/dev/null || echo 0) + 1 )); echo "$seq" >"$STUB_DIR/seq"
+printf '%s\0' "$@" >"$STUB_DIR/argv.$(printf %04d "$seq")"
+# curl -K - reads its config (credentials) from stdin: keep it, so a test can check where they went
+case " $* " in *" -K - "*) cat >"$STUB_DIR/stdin.$(printf %04d "$seq")" ;; esac
+# which token a call carried (the QA agent's vs the operator's): "<call>\t<token>\t<enterprise token>"
+[ -n "${GITLAB_TOKEN:-}${GH_TOKEN:-}${GH_ENTERPRISE_TOKEN:-}" ] &&
+  printf '%s\t%s\t%s\n' "$call" "${GITLAB_TOKEN:-}${GH_TOKEN:-}" "${GH_ENTERPRISE_TOKEN:-}" >>"$STUB_DIR/tokens"
+i=0
+while IFS="$(printf '\t')" read -r pat resp rc; do
+  i=$((i+1)); [ -z "$pat" ] && continue
+  # shellcheck disable=SC2254
+  case "$call" in $pat)
+    n=$(cat "$STUB_DIR/hits.$i" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" >"$STUB_DIR/hits.$i"
+    IFS=, read -r -a files <<<"$resp"
+    k=$(( n <= ${#files[@]} ? n-1 : ${#files[@]}-1 )); f=${files[$k]}
+    case $f in '!'*) exit "${f#!}" ;; esac
+    [ "$f" = "-" ] || cat "$STUB_DIR/$f"
+    exit "${rc:-0}" ;;
+  esac
+done <"$STUB_DIR/rules"
+printf '%s\n' "$call" >>"$STUB_DIR/unmatched"
+exit 97

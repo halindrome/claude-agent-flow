@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# session-context: the SessionStart hook. In a project with .claude/agent-flow.json it prints a note
+# telling Claude when to use the flow; anywhere else it prints nothing. Always exits 0: a broken
+# config is doctor's to report, not a reason to disturb a session.
+#   session-context        (root from the cwd, as lib/config.sh resolves it)
+bash "$(dirname "$0")/../lib/config.sh" root >/dev/null 2>&1 || exit 0
+cat <<'NOTE'
+This project uses agent-flow (.claude/agent-flow.json).
+- When the user asks to implement, fix, build, or resume a ticket or epic, invoke the `agent-flow:run` skill with its key. Don't write the product code in this session.
+- When an investigation turns into a product-code change, ask once, before the first edit: agent-flow, or here? Keep to the answer for that piece of work.
+- Neither applies to questions, docs, or config, or when the user says to do it here.
+- Invoke the skill; never read its SKILL.md from the plugin cache, because that copy is lost at compaction.
+NOTE

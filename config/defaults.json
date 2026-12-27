@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "plans": ".claude/agent-flow/plans",
+  "worktrees": "{root}-wt/{target}-{key_lc}",
+  "qa": {
+    "adapter": "qa-panel"
+  },
+  "tracker": {
+    "kind": "none"
+  },
+  "branches": {
+    "topology": "mr-target",
+    "protected": [
+      "main",
+      "master"
+    ],
+    "epic": "epic/{key_lc}-{slug}",
+    "feature": "{type}/{key_lc}-{slug}"
+  },
+  "autonomy": {
+    "may_merge_into": []
+  },
+  "concurrency": {
+    "implementers": 3,
+    "classes": {}
+  },
+  "targets": {}
+}

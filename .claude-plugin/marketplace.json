@@ -1,0 +1,19 @@
+{
+  "name": "halindrome-flow",
+  "owner": { "name": "Shane McCarron" },
+  "metadata": {
+    "description": "The agent-flow plugin, served from its working directory",
+    "version": "0.1.5"
+  },
+  "plugins": [
+    {
+      "name": "agent-flow",
+      "source": "./",
+      "description": "Epic planner, coordinator, and ticket-implementer flow driven through a QA tool to merge.",
+      "version": "0.1.5",
+      "author": { "name": "Shane McCarron" },
+      "category": "development",
+      "keywords": ["agents", "epic", "worktree", "qa"]
+    }
+  ]
+}

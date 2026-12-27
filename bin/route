@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# route: which project and target a ticket belongs to, from the target `issue get` returned.
+#   route [--root DIR] --target VALUE
+# VALUE is a target name of this project, or (when none matched) the raw router value or target
+# label. This project wins; otherwise each `projects` entry (user config) with its own
+# .claude/agent-flow.json is searched for a target named VALUE or whose router_value is VALUE.
+# {project, root, target}   project is null for this project. Run every step with --root root.
+# No match, or more than one: {error, candidates:[{project, root, target}]}, exit 2.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+ROOT="" V=""
+while [ $# -gt 0 ]; do case $1 in --root) ROOT=$2; shift;; --target) V=$2; shift;;
+  *) af_die "unknown argument: $1";; esac; shift; done
+[ -n "$V" ] || af_die "usage: route [--root DIR] --target VALUE"
+af_init "$ROOT"
+
+pick='[to_entries[] | select(.key == $v or .value.router_value == $v) | .key]'
+t=$(af_get targets | jq -r --arg v "$V" "$pick[0] // empty")
+if [ -n "$t" ]; then
+  jq -nc --arg r "$AF_ROOT" --arg t "$t" '{project:null, root:$r, target:$t}'; exit 0
+fi
+
+c='[]'
+while IFS=$'\t' read -r name path; do
+  [ -n "$name" ] || continue
+  path=${path/#\~/$HOME}
+  [ -f "$path/.claude/agent-flow.json" ] || continue
+  p=$(cd "$path" 2>/dev/null && pwd) || continue
+  [ "$p" = "$AF_ROOT" ] && continue
+  t=$(bash "$AF_CONFIG" --root "$p" get targets 2>/dev/null) || continue
+  c=$(jq -c --arg n "$name" --arg r "$p" --arg v "$V" --argjson t "$t" \
+    ". + [\$t | $pick[] | {project:\$n, root:\$r, target:.}]" <<<"$c")
+done <<<"$(af_get projects | jq -r 'to_entries[]? | "\(.key)\t\(.value)"')"
+
+case $(jq length <<<"$c") in
+  1) jq -c '.[0]' <<<"$c" ;;
+  0) jq -nc --arg v "$V" '{error:("no target for \"" + $v + "\" here or in any `projects` entry with a config: add the repo to `projects` in the user config, or run /agent-flow:init there"), candidates:[]}'; exit 2 ;;
+  *) jq -c --arg v "$V" '{error:("more than one project has a target for \"" + $v + "\": ask the user which"), candidates:.}' <<<"$c"; exit 2 ;;
+esac

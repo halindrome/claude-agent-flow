@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# detect: what the init interview needs to know about a repo, as one JSON object. Read-only.
+#   detect [--root DIR]    (default: the git toplevel of the cwd; a config need not exist yet)
+# {root, origin:{host,slug}|null, forge:gitlab|github|null, cli:{gh,glab}, reachable,
+#  default_branch, protected:[...], issues_enabled, submodules:[{name,path}],
+#  targets:{name:{path, markers:[...]}}, tracker_hints:[...], qa_panel:path|null,
+#  docker, existing_config, same_as:[{project, root}]}
+# same_as: user `projects` entries that are other checkouts of this origin and have a config.
+# forge is a guess from the host (github.com, or "gitlab" in the name), else from which CLI is
+# logged in to that host; null = ask. targets is a proposal: one per submodule, else the root.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+ROOT=""
+while [ $# -gt 0 ]; do case $1 in --root) ROOT=$2; shift;; *) af_die "unknown argument: $1";; esac; shift; done
+[ -n "$ROOT" ] || ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || af_die "not in a git checkout: pass --root"
+ROOT=$(cd "$ROOT" 2>/dev/null && pwd -P) || af_die "no such directory: $ROOT"
+git -C "$ROOT" rev-parse --git-dir >/dev/null 2>&1 || af_die "not a git checkout: $ROOT"
+
+has() { command -v "$1" >/dev/null 2>&1; }
+origin=null host="" slug="" forge=""
+if hs=$(af_remote "$ROOT" 2>/dev/null) && [ "${hs#\{}" = "$hs" ]; then
+  host=${hs%% *} slug=${hs#* }
+  origin=$(jq -nc --arg h "$host" --arg s "$slug" '{host:$h, slug:$s}')
+  case $host in github.com|*.github.com|github.*) forge=github ;; *gitlab*) forge=gitlab ;;
+    *) if has glab && glab auth status --hostname "$host" >/dev/null 2>&1; then forge=gitlab
+       elif has gh && gh auth status --hostname "$host" >/dev/null 2>&1; then forge=github; fi ;;
+  esac
+fi
+
+reach=false dflt="" prot='[]' issues=null
+if [ -n "$forge" ]; then
+  AF_ROOT=$ROOT; . "$AF_LIB/forge/$forge.sh"
+  if r=$(af_forge_repo "$ROOT" 2>/dev/null); then
+    reach=true; dflt=$(jq -r .default_branch <<<"$r")
+    prot=$(af_forge_protected "$ROOT" 2>/dev/null) || prot='[]'
+    if [ "$forge" = github ]; then issues=$(gh api --hostname "$host" "repos/$slug" --jq .has_issues 2>/dev/null) || issues=null
+    else issues=$(glab api --hostname "$host" "projects/$(jq -rn --arg s "$slug" '$s|@uri')" 2>/dev/null | jq '.issues_enabled' 2>/dev/null) || issues=null; fi
+  fi
+fi
+[ -n "$dflt" ] || dflt=$(git -C "$ROOT" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##')
+[ -n "$issues" ] || issues=null
+
+# submodules -> proposed targets; none -> the root is the one target
+subs='[]'
+if [ -f "$ROOT/.gitmodules" ]; then
+  subs=$(git -C "$ROOT" config -f .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null |
+    sed -E 's/^submodule\.(.*)\.path (.*)$/\1\t\2/' | jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {name:.[0], path:.[1]})')
+fi
+markers() { # DIR: build/test files that say what kind of project it is
+  local f out=""
+  for f in package.json Makefile go.mod Cargo.toml pyproject.toml setup.py Gemfile pom.xml build.gradle cpanfile Dockerfile docker-compose.yml; do
+    [ -e "$1/$f" ] && out="$out$f"$'\n'
+  done
+  printf %s "$out" | jq -Rsc 'split("\n") | map(select(. != ""))'
+}
+targets='{}'
+if [ "$(jq length <<<"$subs")" -gt 0 ]; then
+  while IFS=$'\t' read -r n p; do
+    targets=$(jq -c --arg n "$(basename "$p")" --arg p "$p" --argjson m "$(markers "$ROOT/$p")" '. + {($n):{path:$p, markers:$m}}' <<<"$targets")
+  done <<<"$(jq -r '.[] | "\(.name)\t\(.path)"' <<<"$subs")"
+else
+  targets=$(jq -nc --arg n "$(basename "$ROOT")" --argjson m "$(markers "$ROOT")" '{($n):{path:".", markers:$m}}')
+fi
+
+# tracker hints: facts only; the interview asks
+th=()
+[ "$issues" = true ] && th+=("$forge issues are enabled on $slug")
+[ -n "${ATLASSIAN_API_TOKEN:-}" ] && th+=("ATLASSIAN_API_TOKEN is set (Jira over REST)")
+[ -n "${ATLASSIAN_USER_EMAIL:-}" ] && th+=("ATLASSIAN_USER_EMAIL is set")
+for f in "$ROOT/.mcp.json" "$ROOT/.claude/settings.json"; do
+  [ -f "$f" ] && grep -qiE 'atlassian|jira' "$f" && th+=("$(basename "$f") mentions Jira/Atlassian")
+done
+tracker_hints=$(printf '%s\n' ${th[@]+"${th[@]}"} | jq -Rsc 'split("\n") | map(select(. != ""))')
+
+# same_as: `projects` entries (user config) that are other checkouts of this origin, with a config
+same='[]'
+uc=${AGENT_FLOW_USER_CONFIG:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agent-flow.json}
+if [ "$origin" != null ] && [ -f "$uc" ]; then
+  while IFS=$'\t' read -r n p; do
+    [ -n "$n" ] || continue; p=${p/#\~/$HOME}
+    [ -f "$p/.claude/agent-flow.json" ] && p=$(cd "$p" && pwd -P) && [ "$p" != "$ROOT" ] || continue
+    [ "$(af_remote "$p" 2>/dev/null)" = "$host $slug" ] &&
+      same=$(jq -c --arg n "$n" --arg p "$p" '. + [{project:$n, root:$p}]' <<<"$same")
+  done <<<"$(jq -r '.projects // {} | to_entries[] | "\(.key)\t\(.value)"' "$uc" 2>/dev/null)"
+fi
+
+ip="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+qap=""; [ -f "$ip" ] && qap=$(jq -r '[.plugins | to_entries[] | select(.key | startswith("qa-panel@")) | .value[0].installPath][0] // empty' "$ip")
+
+jq -nc --arg root "$ROOT" --argjson origin "$origin" --arg forge "$forge" \
+  --argjson gh "$(has gh && echo true || echo false)" --argjson glab "$(has glab && echo true || echo false)" \
+  --argjson reach "$reach" --arg dflt "$dflt" --argjson prot "$prot" --argjson issues "$issues" \
+  --argjson subs "$subs" --argjson targets "$targets" --argjson th "$tracker_hints" --arg qap "$qap" \
+  --argjson docker "$(has docker && echo true || echo false)" \
+  --argjson existing "$([ -f "$ROOT/.claude/agent-flow.json" ] && echo true || echo false)" --argjson same "$same" '
+  {root:$root, origin:$origin, forge:(if $forge == "" then null else $forge end), cli:{gh:$gh, glab:$glab},
+   reachable:$reach, default_branch:(if $dflt == "" then null else $dflt end), protected:$prot,
+   issues_enabled:$issues, submodules:$subs, targets:$targets, tracker_hints:$th,
+   qa_panel:(if $qap == "" then null else $qap end), docker:$docker, existing_config:$existing, same_as:$same}'

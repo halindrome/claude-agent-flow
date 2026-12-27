@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# ci-wait: wait for CI on a change request's head.
+#   ci-wait --target T --cr N [--sha SHA] [--max-min 45] [--none-grace-min 3] [--retry-failed] [--root DIR]
+# --sha: the head you expect (pass it right after a push: the forge can still report the previous
+#   head for a while, and its CI result is not yours). Waits until the CR head IS that sha. Once it
+#   has been the head, a different head means a newer push: exit 5, superseded (not a CI result).
+# A failed status fetch (a forge 5xx) is retried; 5 in a row is an error.
+# --retry-failed: on failure, retry the failed jobs ONCE and wait again. Only after checking the
+#   failing tests are in files the change does not touch.
+# One JSON line: {sha, pipeline, status, failed_jobs, retried}.
+# Exit 0 success, 1 failed/canceled, 2 error, 3 timed out, 4 no CI on this head (after the grace
+# period), 5 superseded: the CR moved on to a newer head, so this wait's result no longer matters.
+# Blocks: run it in the background.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+ROOT="" T="" N="" SHA="" MAX=45 GRACE=3 RETRY=0
+while [ $# -gt 0 ]; do case $1 in
+  --root) ROOT=$2; shift;; --target) T=$2; shift;; --cr) N=$2; shift;; --sha) SHA=$2; shift;;
+  --max-min) MAX=$2; shift;; --none-grace-min) GRACE=$2; shift;; --retry-failed) RETRY=1;;
+  *) af_die "unknown argument: $1";; esac; shift; done
+[ -n "$T" ] && [ -n "$N" ] || af_die "usage: ci-wait --target T --cr N [--sha SHA] [--max-min M] [--retry-failed]"
+af_init "$ROOT"; . "$AF_LIB/forge.sh"; af_forge_load
+D=$(af_target_dir "$T") || af_fail "$D"
+POLL=${AF_POLL_SEC:-20}
+start=$(date +%s); end=$(( start + MAX*60 )); retried=false; seen=false; fails=0
+
+out() { jq -c --argjson r "$retried" '. + {retried:$r}' <<<"$1"; }
+while :; do
+  if ! c=$(af_forge_ci "$D" "$N"); then
+    fails=$((fails+1)); [ $fails -ge 5 ] && af_die "CI status fetch failed for #$N, $fails times in a row"
+    sleep "$POLL"; continue
+  fi
+  fails=0
+  st=$(jq -r .status <<<"$c"); head=$(jq -r .sha <<<"$c")
+  if [ -n "$SHA" ]; then
+    if [ "$head" = "$SHA" ]; then seen=true
+    elif [ $seen = true ]; then out "$(jq -c --arg w "$SHA" '.status="superseded" | .waited_for=$w' <<<"$c")"; exit 5
+    else st=waiting-for-head; fi
+  fi
+  case $st in
+    success) out "$c"; exit 0 ;;
+    failed|canceled)
+      if [ $RETRY = 1 ] && [ $retried = false ]; then
+        af_forge_ci_retry_failed "$D" "$N" || af_die "retry failed"
+        retried=true; sleep "$POLL"; continue
+      fi
+      out "$c"; exit 1 ;;
+    none)
+      [ $(( $(date +%s) - start )) -ge $(( GRACE*60 )) ] && { out "$c"; exit 4; } ;;
+  esac
+  if [ "$(date +%s)" -ge "$end" ]; then
+    out "$(jq -c --arg st "timeout:$st" '.status=$st' <<<"$c")"; exit 3
+  fi
+  sleep "$POLL"
+done

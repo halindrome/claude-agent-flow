@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "agent-flow.schema.json",
+  "title": "agent-flow config (one layer, or the merged result)",
+  "description": "Layers merge in order: plugin defaults, user ($CLAUDE_CONFIG_DIR/agent-flow.json), project (.claude/agent-flow.json), local (.claude/agent-flow.local.json). Objects merge key by key; arrays and scalars are replaced whole. lib/config.sh validate enforces the checks marked 'checked'; the rest is documentation.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": { "const": 1, "description": "checked: must be 1 in every layer that sets it." },
+    "projects": {
+      "type": "object",
+      "description": "User layer. Name -> absolute repo root, for epics that span repos. checked: values are strings.",
+      "additionalProperties": { "type": "string" }
+    },
+    "forge": { "enum": ["gitlab", "github"], "description": "checked. Detected by init from the origin remote only." },
+    "qa": {
+      "type": "object",
+      "properties": { "adapter": { "type": "string", "description": "Name of the lib/qa/<adapter>.sh the flow uses." } }
+    },
+    "tracker": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["jira", "github", "gitlab", "none"], "description": "checked. The issue system; independent of forge (code on GitHub with issues in Jira is fine). none keeps everything in the plan file." },
+        "project": { "type": "string", "description": "jira: the project key. github: owner/repo. gitlab: group/project path. Defaults to the code repo when the tracker is the same forge; required otherwise." },
+        "url": { "type": "string", "description": "jira: the site, e.g. https://example.atlassian.net. Required for jira." },
+        "issue_type": { "type": "string", "description": "jira: the issue type bin/issue create uses (default Task)." },
+        "auth": {
+          "type": "object",
+          "description": "jira: NAMES of the env vars holding the credentials, never the values.",
+          "properties": {
+            "email_env": { "type": "string", "description": "default ATLASSIAN_USER_EMAIL" },
+            "token_env": { "type": "string", "description": "default ATLASSIAN_API_TOKEN" }
+          }
+        },
+        "host": { "type": "string", "description": "github/gitlab: the issues' host. Defaults to origin's host when the tracker is the same forge, else github.com / gitlab.com." },
+        "router_field": {
+          "type": "object",
+          "description": "The ticket field that names a ticket's target (Jira: a custom field).",
+          "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
+        },
+        "required_fields": { "type": "object", "description": "Fields every created ticket must carry, as the tracker's API expects them." },
+        "inherit_fields": { "type": "array", "items": { "type": "string" }, "description": "jira: field ids create copies from --parent when it has them, e.g. [\"fixVersions\"] for a project whose create screen requires a release that changes over time. --fields still overrides." },
+        "in_progress": { "type": "string", "description": "Optional transition NAME for a ticket whose implementer is spawned, and for the epic or planning ticket when a run starts. Unset: no transition." },
+        "in_review": { "type": "string", "description": "Optional transition NAME for a ticket whose CR is open, in QA, or merged into its epic branch. Unset: no transition." },
+        "ready_for_qa": { "type": "string", "description": "Transition NAME; the id is resolved per issue type at runtime." },
+        "verify_renderer": { "type": "string", "description": "Optional, project-root-relative." }
+      }
+    },
+    "branches": {
+      "type": "object",
+      "properties": {
+        "topology": { "enum": ["branchconfig", "mr-target"], "description": "checked. branchconfig reads .branchconfig.yaml at the root." },
+        "protected": { "type": "array", "items": { "type": "string" }, "description": "checked. Globs. Replaces, never extends, the lower layer's list." },
+        "epic": { "type": "string" },
+        "feature": { "type": "string" }
+      }
+    },
+    "autonomy": {
+      "type": "object",
+      "description": "What the COORDINATOR may do without asking. Implementers never merge, whatever this says.",
+      "properties": {
+        "may_merge_into": { "type": "array", "items": { "type": "string" }, "description": "checked. Branch globs." }
+      }
+    },
+    "concurrency": {
+      "type": "object",
+      "properties": {
+        "implementers": { "type": "integer", "minimum": 1, "description": "checked." },
+        "classes": {
+          "type": "object",
+          "description": "Test class -> how many may run at once. checked: positive integers.",
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "worktrees": { "type": "string", "description": "Worktree path template: {root}, {target}, {key}, {key_lc}." },
+    "notes": { "type": "string", "description": "Root-relative project-wide flow notes file. Every agent reads it, before the target's own notes." },
+    "plans": { "type": "string", "description": "checked: a string. The directory plan files (tickets, tracks, the ledger) live in, root-relative or absolute. Default .claude/agent-flow/plans." },
+    "targets": {
+      "type": "object",
+      "description": "checked: each target is an object with a string path.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["path"],
+        "properties": {
+          "path": { "type": "string", "description": "Root-relative, or '.' for a single-repo project." },
+          "router_value": { "type": "string" },
+          "qa_target": { "type": "string", "description": "The QA tool's name for it; '' for a single repo." },
+          "notes": { "type": "string", "description": "Root-relative flow notes file, read from the project root (not the worktree)." },
+          "setup": { "type": "array", "items": { "type": "string" } },
+          "test": {
+            "type": "object",
+            "description": "Open: projects add their own keys (full, pass_pattern, docker_tests, lint, ...).",
+            "properties": {
+              "narrow": { "type": "string", "description": "checked: string when present." },
+              "exit_status_reliable": { "type": "boolean", "description": "checked: boolean when present. false = read the verdict from output." },
+              "class": { "type": "string" },
+              "pre": { "type": "array", "items": { "type": "string" } }
+            }
+          },
+          "gated_paths": { "type": "array", "items": { "type": "string" }, "description": "checked. Touching one = stop and ask the user." },
+          "never_edit": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

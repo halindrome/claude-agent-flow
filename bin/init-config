@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# init-config: write the project config the init interview composed. It validates BEFORE writing,
+# so an invalid config never lands on disk.
+#   init-config --root DIR [--force] < config.json
+#   init-config --root DIR [--force] --from OTHER   another checkout's project config, as is, plus the
+#     notes files it names (copied when DIR lacks them; never overwritten). Its .local.json is not copied.
+# Writes DIR/.claude/agent-flow.json; `forge` is required. An existing file is kept unless --force,
+# which first copies it to agent-flow.json.bak (.bak.<timestamp> if that exists). One JSON line: {written, path, backup, copied:[notes]} or {error, problems:[...]}.
+# Exit 0 written, 1 invalid or exists, 2 usage.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+ROOT="" FORCE=0 FROM=""
+while [ $# -gt 0 ]; do case $1 in --root) ROOT=$2; shift;; --force) FORCE=1;; --from) FROM=$2; shift;; *) af_die "unknown argument: $1";; esac; shift; done
+[ -n "$ROOT" ] && [ -d "$ROOT" ] || af_die "init-config: --root DIR (an existing directory) is required"
+if [ -n "$FROM" ]; then
+  [ -f "$FROM/.claude/agent-flow.json" ] || af_die "init-config: no project config in $FROM"
+  in=$(cat "$FROM/.claude/agent-flow.json")
+else in=$(cat); fi
+jq -e 'type == "object"' <<<"$in" >/dev/null 2>&1 || af_die "init-config: stdin is not a JSON object"
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/.claude"; jq . <<<"$in" >"$tmp/.claude/agent-flow.json"
+# validated as the project layer under the user's own layers (minus this repo's .local.json)
+if ! v=$(bash "$AF_CONFIG" --root "$tmp" validate 2>&1); then
+  jq -nc --arg v "$v" '{error:"config is invalid; nothing written", problems:($v | split("\n") | map(sub("^agent-flow config: ";"") | select(. != "")))}'
+  exit 1
+fi
+# every script needs the forge; validate allows it to be absent (a user layer may lack it), init may not
+if ! f=$(bash "$AF_CONFIG" --root "$tmp" get forge 2>/dev/null) || [ -z "$f" ]; then
+  jq -nc '{error:"config is invalid; nothing written", problems:["forge is missing: set it to the forge detect reported (gitlab or github)"]}'
+  exit 1
+fi
+dst="$ROOT/.claude/agent-flow.json" bak=""
+if [ -f "$dst" ]; then
+  [ $FORCE -eq 1 ] || { jq -nc --arg p "$dst" '{error:("exists: " + $p + " (pass --force to replace it; it is backed up first)")}'; exit 1; }
+  bak="$dst.bak"; [ -e "$bak" ] && bak="$dst.bak.$(date +%Y%m%d%H%M%S)"   # never overwrite an earlier backup
+  cp "$dst" "$bak" || af_die "could not back up $dst"
+fi
+mkdir -p "$ROOT/.claude" && cp "$tmp/.claude/agent-flow.json" "$dst" || af_die "could not write $dst"
+copied=()
+if [ -n "$FROM" ]; then
+  while IFS= read -r n; do
+    case $n in /*|*..*) continue ;; esac
+    [ -n "$n" ] && [ -f "$FROM/$n" ] && [ ! -e "$ROOT/$n" ] || continue
+    mkdir -p "$(dirname "$ROOT/$n")" && cp "$FROM/$n" "$ROOT/$n" && copied+=("$n")
+  done <<<"$(jq -r '[.notes?, (.targets // {} | .[].notes?)] | map(strings) | unique[]' <<<"$in")"
+fi
+jq -nc --arg p "$dst" --arg b "$bak" --args '{written:true, path:$p, backup:(if $b == "" then null else $b end), copied:$ARGS.positional}' ${copied[@]+"${copied[@]}"}

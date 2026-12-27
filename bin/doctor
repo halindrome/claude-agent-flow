@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+# doctor: is this project ready for the flow? Read-only: it never pushes, writes, or starts a QA round.
+#   doctor [--root DIR]
+# One JSON line per check: {check, status: ok|warn|fail, detail}, then {summary:{ok,warn,fail}}.
+# Exit 0 = no failures (warnings allowed), 1 = something fails, 2 = doctor itself could not run.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+BIN="$(cd "$(dirname "$0")" && pwd)"
+ROOT=""
+while [ $# -gt 0 ]; do case $1 in --root) ROOT=$2; shift;; *) af_die "unknown argument: $1";; esac; shift; done
+af_init "$ROOT"
+NOK=0 NWARN=0 NFAIL=0
+say() { # CHECK STATUS DETAIL
+  case $2 in ok) NOK=$((NOK+1));; warn) NWARN=$((NWARN+1));; fail) NFAIL=$((NFAIL+1));; esac
+  jq -nc --arg c "$1" --arg s "$2" --arg d "$3" '{check:$c, status:$s, detail:$d}'
+}
+err() { jq -r '.error // empty' <<<"$1" 2>/dev/null || printf '%s' "$1"; }   # the message of a captured af_die
+done_() { jq -nc --argjson o $NOK --argjson w $NWARN --argjson f $NFAIL '{summary:{ok:$o, warn:$w, fail:$f}}'; [ $NFAIL -eq 0 ]; exit $?; }
+
+# --- config ----------------------------------------------------------------------------------------
+if v=$(bash "$AF_CONFIG" --root "$AF_ROOT" validate 2>&1); then say config ok "$AF_ROOT/.claude/agent-flow.json"
+else say config fail "$v"; done_; fi
+if git -C "$AF_ROOT" check-ignore -q .claude/agent-flow.json 2>/dev/null; then
+  say config-shared warn "the project config is gitignored: teammates and CI do not get it (commit it, keep personal values in agent-flow.local.json)"
+fi
+for n in $( { af_get notes 2>/dev/null; echo; af_get targets 2>/dev/null | jq -r '.[] | .notes // empty'; } | grep -v '^$' ); do
+  case $n in /*) f=$n;; *) f="$AF_ROOT/$n";; esac
+  [ -f "$f" ] && say notes ok "$n" || say notes fail "notes file missing: $n"
+done
+
+# --- forge: every repo the flow works in -------------------------------------------------------------
+af_get forge >/dev/null 2>&1 || { say forge fail "config has no forge: set \"forge\" to gitlab or github (detect reports it)"; done_; }
+. "$AF_LIB/forge.sh"; af_forge_load
+cli=$([ "$AF_FORGE" = gitlab ] && echo glab || echo gh)
+command -v "$cli" >/dev/null || { say forge-cli fail "$cli is not on PATH"; done_; }
+prot=$(af_get_list branches.protected)
+repos=("$(cd "$AF_ROOT" && pwd -P)"); names=("(root)")   # physical, as af_target_dir returns: dedupe below
+for t in $(af_get targets 2>/dev/null | jq -r 'keys[]'); do
+  if d=$(af_target_dir "$t"); then repos+=("$d"); names+=("$t"); else say "target:$t" fail "$(err "$d")"; fi
+done
+seen=" "
+for i in "${!repos[@]}"; do
+  d=${repos[$i]}; c="repo:${names[$i]}"
+  case $seen in *" $d "*) continue;; esac; seen="$seen$d "
+  if ! r=$(af_forge_repo "$d" 2>&1); then say "$c" fail "$cli cannot reach origin of $d (auth? network?): $(err "$r" | head -c 200)"; continue; fi
+  say "$c" ok "$(jq -r '.web_url + " (default " + .default_branch + ")"' <<<"$r")"
+  extra=$(git -C "$d" remote | grep -vx origin | tr '\n' ' ')
+  [ -z "$extra" ] || say "$c" warn "remotes besides origin: ${extra% } (the flow uses origin only; a stale one has misled forge CLIs)"
+  if p=$(af_forge_protected "$d" 2>/dev/null); then
+    miss=""
+    while IFS= read -r b; do
+      [ -n "$b" ] || continue
+      # shellcheck disable=SC2086
+      af_glob_match "$b" $prot || miss="$miss $b"
+    done <<<"$(jq -r '.[]' <<<"$p")"
+    if [ -n "$miss" ]; then say "$c" warn "protected on the forge but not in branches.protected:$miss"
+    else say "$c" ok "branches.protected covers the forge's protected branches"; fi
+  else say "$c" warn "could not list protected branches (needs maintainer access on some forges)"; fi
+done
+
+# --- tracker -------------------------------------------------------------------------------------------
+k=$(af_get tracker.kind 2>/dev/null) || k=none
+if [ "$k" = none ]; then say tracker ok "none: the plan file holds the tickets"
+elif ! e=$( (. "$AF_LIB/tracker.sh"; af_tracker_load; echo ok) 2>&1 ) || [ "$e" != ok ]; then say tracker fail "$(err "$e")"
+else
+  . "$AF_LIB/tracker.sh"; af_tracker_load
+  case $k in
+    jira)
+      if me=$(_jr GET myself 2>&1); then say tracker ok "jira $AF_TR_URL as $(jq -r '.displayName // .emailAddress // "?"' <<<"$me")"
+      else say tracker fail "jira $AF_TR_URL: $(head -c 200 <<<"$me")"; fi
+      if p=$(af_get tracker.project 2>/dev/null); then
+        if pr=$(_jr GET "project/$p" 2>&1); then say tracker-project ok "$p: $(jq -r .name <<<"$pr")"
+        else say tracker-project fail "jira project $p not readable"; fi
+      else say tracker-project fail "tracker.project (the Jira project key) is not set"; fi ;;
+    github)
+      if r=$(gh api --hostname "$AF_TR_HOST" "repos/$AF_TR_SLUG" 2>&1); then
+        [ "$(jq -r .has_issues <<<"$r")" = true ] && say tracker ok "github issues on $AF_TR_SLUG" || say tracker fail "issues are disabled on $AF_TR_SLUG"
+      else say tracker fail "gh cannot read $AF_TR_SLUG on $AF_TR_HOST"; fi ;;
+    gitlab)
+      e=$(jq -rn --arg s "$AF_TR_SLUG" '$s|@uri')
+      if r=$(glab api --hostname "$AF_TR_HOST" "projects/$e" 2>&1); then
+        [ "$(jq -r .issues_enabled <<<"$r")" = true ] && say tracker ok "gitlab issues on $AF_TR_SLUG" || say tracker fail "issues are disabled on $AF_TR_SLUG"
+      else say tracker fail "glab cannot read $AF_TR_SLUG on $AF_TR_HOST"; fi ;;
+  esac
+  if af_get tracker.ready_for_qa >/dev/null 2>&1; then
+    miss=; for s in in_progress in_review; do af_get tracker.$s >/dev/null 2>&1 || miss="$miss tracker.$s"; done
+    [ -z "$miss" ] && say tracker-states ok "in_progress, in_review, ready_for_qa set" \
+      || say tracker-states warn "ready_for_qa is set but not$miss: tickets sit in their starting status until they merge"
+  fi
+fi
+
+# --- pre-test hooks --------------------------------------------------------------------------------------
+known=" $(bash "$BIN/hook" --list | tr '\n' ' ')"
+nf() { case $1 in "") ;; /*) printf '%s\n' "$1";; *) printf '%s\n' "$AF_ROOT/$1";; esac; }
+gn=$(nf "$(af_get notes 2>/dev/null)")
+# "target hook" pairs; a hook bin/hook does not know must be spelled out, by name, in that target's notes
+pairs=$(af_get targets 2>/dev/null | jq -r 'to_entries[] | .key as $t | (.value.test.pre // [])[] | "\($t) \(.)"')
+docker_done=""
+while read -r t h; do
+  [ -n "$h" ] || continue
+  case $known in *" $h "*) ;; *)
+    tn=$(nf "$(af_get "targets.$t.notes" 2>/dev/null)")
+    if grep -qsF -- "$h" "$tn" "$gn"; then say "hook:$t:$h" ok "not in bin/hook; the notes file defines it"
+    else say "hook:$t:$h" fail "test.pre hook '$h' is neither in bin/hook (known:$known) nor named in $t's notes file"; fi
+    continue;; esac
+  if [ "$h" = docker-alive ] && [ -z "$docker_done" ]; then docker_done=1
+    o=$(bash "$BIN/hook" --name docker-alive --verb setup)
+    [ "$(jq -r .ok <<<"$o")" = true ] && say "hook:$h" ok "$(jq -r .detail <<<"$o")" || say "hook:$h" fail "$(jq -r .detail <<<"$o")"
+  fi
+done <<<"$pairs"
+
+# --- QA tool ---------------------------------------------------------------------------------------------
+a=$(af_get qa.adapter 2>/dev/null) || a=none
+if [ ! -f "$AF_LIB/qa/$a.sh" ]; then say qa fail "no QA adapter '$a' (have: $(ls "$AF_LIB/qa" | sed 's/\.sh$//' | tr '\n' ' '))"
+else
+  . "$AF_LIB/qa/$a.sh"   # the adapter knows its tool's layout: it reports the checks
+  rows=$(af_qa_check 2>&1 | jq -r '.[] | [.check, .status, .detail] | @tsv' 2>/dev/null) || rows=""
+  [ -n "$rows" ] || rows=$(printf 'qa\tfail\tthe %s adapter reported no checks (broken adapter?)' "$a")
+  while IFS=$'\t' read -r c s d; do [ -n "$c" ] && say "$c" "$s" "$d"; done <<<"$rows"
+fi
+done_

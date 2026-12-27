@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# metrics: review results per merged change request, and the bugs later traced to one.
+#   metrics record --target T --cr N --ticket KEY --blocking 1,0 [--fix-introduced N] [--root DIR]
+#       Run at merge. --blocking is the blocking findings of each QA round, in order (so "1,0" is two
+#       rounds). --fix-introduced is how many of those a fix for an earlier finding caused (default 0).
+#       Recording a CR again replaces its numbers.
+#   metrics escape --target T --cr N --bug KEY [--root DIR]
+#       A bug found after the merge that CR N caused. Refused when CR N has no record.
+#   metrics report
+#       Totals over every recorded CR of every project.
+# One file per user, next to the user config: <user config without .json>.metrics.jsonl. CRs are keyed
+# by their repo on the forge, so any checkout of it can record. Append-only. One JSON line; exit 2 on error.
+set -uo pipefail
+. "$(dirname "$0")/../lib/common.sh"
+[ $# -ge 1 ] || af_die "usage: metrics record|escape|report [flags]"
+OP=$1; shift
+ROOT="" T="" N="" KEY="" BUG="" BL="" FI=0
+while [ $# -gt 0 ]; do
+  [ $# -ge 2 ] || af_die "$1 needs a value, or is not a flag"
+  case $1 in
+    --root) ROOT=$2;; --target) T=$2;; --cr) N=$2;; --ticket) KEY=$2;; --bug) BUG=$2;;
+    --blocking) BL=$2;; --fix-introduced) FI=$2;; *) af_die "unknown argument: $1";; esac
+  shift 2; done
+U=${AGENT_FLOW_USER_CONFIG:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/agent-flow.json}
+F=${U%.json}.metrics.jsonl
+[ ! -s "$F" ] || jq -es 'all(.[]; type == "object")' "$F" >/dev/null 2>&1 || af_die "not JSON lines: $F"
+
+num='(0|[1-9][0-9]*)'
+if [ "$OP" != report ]; then
+  [ -n "$T" ] && [[ $N =~ ^[1-9][0-9]*$ ]] || af_die "metrics $OP: needs --target T and --cr N (a number)"
+  case $OP in
+    record) [ -n "$KEY" ] || af_die "metrics record: missing --ticket"
+      [[ $BL =~ ^$num(,$num)*$ ]] || af_die "metrics record: --blocking is one count per round, like 1,0"
+      [[ $FI =~ ^$num$ ]] && [ "$FI" -le $((${BL//,/+})) ] || af_die "metrics record: --fix-introduced is a number, at most the total of --blocking" ;;
+    escape) [ -n "$BUG" ] || af_die "metrics escape: missing --bug" ;;
+    *) af_die "unknown metrics command: $OP" ;;
+  esac
+  af_init "$ROOT"
+  d=$(af_target_dir "$T") || af_fail "$d"
+  repo=$(af_remote "$d") || af_fail "$repo"; repo=${repo/ //}
+  [ "$OP" = record ] || jq -es --arg r "$repo" --argjson n "$N" \
+    'any(.[]; .event == "record" and .repo == $r and .cr == $n)' "$F" >/dev/null 2>&1 ||
+    af_die "no record of $repo CR $N: run metrics record for it first"
+  line=$(jq -nc --arg op "$OP" --arg r "$repo" --argjson n "$N" --arg k "$KEY" --arg b "$BUG" --argjson bl "[$BL]" --argjson fi "$FI" \
+    '{event:$op, at:(now|todate), repo:$r, cr:$n} + if $op == "record" then {ticket:$k, blocking:$bl, fix_introduced:$fi} else {bug:$b} end')
+  printf '%s\n' "$line" >>"$F" || af_die "cannot write $F"
+  printf '%s\n' "$line"; exit 0
+fi
+
+[ -f "$F" ] || F=/dev/null
+jq -cs '
+  def id: [.repo, .cr];
+  ([.[] | select(.event == "record")] | group_by(id) | map(last)) as $c
+  | ([.[] | select(.event == "escape")] | unique_by([id, .bug])) as $e
+  | ($c | length) as $n | ($c | map(.blocking | length)) as $r
+  | {crs:$n, repos:($c | map(.repo) | unique | length), since:($c | map(.at) | min), until:($c | map(.at) | max),
+     rounds:{mean:(if $n > 0 then ($r | add) / $n * 100 | round / 100 else null end),
+             crs_by_count:($r | group_by(.) | map({key:(.[0] | tostring), value:length}) | from_entries)},
+     blocking:{findings:($c | map(.blocking | add) | add // 0), crs_with_any:($c | map(select(.blocking | add > 0)) | length),
+               fix_introduced:($c | map(.fix_introduced) | add // 0)},
+     escaped:{bugs:($e | length), crs:($e | map(id) | unique | length)}}' "$F"
