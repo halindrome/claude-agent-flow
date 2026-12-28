@@ -86,6 +86,8 @@ Two epics, 33 change requests in all, also recorded the blocking findings in eve
 
 **What this doesn't show:**
 
+- **How one model does.** The agents ask for `opus` and `sonnet`, not a version, so they move to a new
+  release on their own. That happened around 22 December, from 5.5 to 5.6, and these numbers mix both.
 - **Whether it beats working without it.** There is no comparison, and time and cost weren't measured.
 - **How many bugs got through.** Nobody counted them. `metrics escape` now does.
 - **That two rounds means one problem.** QA often requires a second round even when the first is
@@ -106,6 +108,12 @@ bin/metrics report
 | `blocking.findings`, `blocking.crs_with_any` | blocking findings in total, and how many change requests had any |
 | `blocking.fix_introduced` | how many of those findings an earlier fix caused |
 | `escaped` | bugs found after merge, and how many change requests they came from |
+| `by_model` | the same numbers for each pair of implementer and QA models |
+
+The models are read from Claude Code's own session logs at merge. `unknown` means they weren't found,
+and two names joined by `+` mean both worked on the change request, usually because a release landed
+midway. Compare models only once each has a few dozen change requests: the tickets differ too, and
+small groups swing on one hard ticket.
 
 When a bug turns out to come from a merged change request, record it:
 

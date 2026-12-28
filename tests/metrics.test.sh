@@ -28,6 +28,25 @@ m escape a --cr 7 --bug ABC-9 >/dev/null; m escape a2 --cr 7 --bug ABC-9 >/dev/n
 eq "bugs count once each, and their CR once" "$(rep .escaped)" '{"bugs":2,"crs":1}'
 eq "an unrecorded CR: refused" "$(m escape a --cr 8 --bug ABC-9 >/dev/null; echo $?)" 2
 
+echo "[models]"
+export CLAUDE_CONFIG_DIR="$TMP/cc" CLAUDE_CODE_SESSION_ID=s1
+L="$TMP/cc/projects/my proj"; mkdir -p "$L/s1/subagents" "$L/s0/subagents"; : >"$L/s1.jsonl"
+log() { # FILE PROMPT MODEL...
+  local f="$L/$1.jsonl"; jq -nc --arg p "$2" '{type:"user",message:{role:"user",content:$p}}' >"$f"; shift 2
+  local x; for x in "$@"; do jq -nc --arg m "$x" '{type:"assistant",message:{model:$m,usage:{iterations:[{model:"advisor-9"}]}}}' >>"$f"; done; }
+log s0/subagents/a1 $'Target: app\nTicket: ABC-3 (app: a note)\nScope: x' sonnet-1 "<synthetic>"   # an earlier session
+log s1/subagents/a2 $'Target: app\nTicket: ABC-30\nScope: x' wrong-ticket
+log s1/subagents/a3 'brief_path=/tmp/qa-cycle-0ab1-9/brief.txt' opus-1 opus-2
+log s1/subagents/a4 'brief_path=/tmp/qa-cycle-0ab1-91/brief.txt' wrong-cr
+echo '{damaged' >>"$L/s1/subagents/a3.jsonl"
+eq "read from the logs of the ticket and the CR only, in any session" "$(m record a --cr 9 --ticket ABC-3 --blocking 1,0 | jq -c .models)" \
+  '{"implementer":["sonnet-1"],"qa":["opus-1","opus-2"]}'
+m escape a --cr 9 --bug ABC-11 >/dev/null
+eq "the report splits by them; records without any are unknown" "$(rep '.by_model | map([.implementer,.qa,.crs,.rounds_mean,.findings,.escaped_bugs])')" \
+  '[["unknown","unknown",2,2,3,2],["sonnet-1","opus-1+opus-2",1,2,1,1]]'
+CLAUDE_CODE_SESSION_ID=gone
+eq "no logs: recorded all the same" "$(m record a --cr 9 --ticket ABC-3 --blocking 1,0 | jq -c '[.cr,.models]')" '[9,{"implementer":[],"qa":[]}]'
+
 echo "[bad input writes nothing]"
 n=$(wc -l <"$F")
 bad_in() { eq "$1" "$(shift; m "$@" | jq -r 'has("error")'; echo "${PIPESTATUS[0]}")" "true

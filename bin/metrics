@@ -3,11 +3,12 @@
 #   metrics record --target T --cr N --ticket KEY --blocking 1,0 [--fix-introduced N] [--root DIR]
 #       Run at merge. --blocking is the blocking findings of each QA round, in order (so "1,0" is two
 #       rounds). --fix-introduced is how many of those a fix for an earlier finding caused (default 0).
-#       Recording a CR again replaces its numbers.
+#       Recording a CR again replaces its numbers. The models that built and reviewed it are read from
+#       Claude Code's logs for the project this session runs in; [] when they can't be found.
 #   metrics escape --target T --cr N --bug KEY [--root DIR]
 #       A bug found after the merge that CR N caused. Refused when CR N has no record.
 #   metrics report
-#       Totals over every recorded CR of every project.
+#       Totals over every recorded CR of every project, then the same split by model (by_model).
 # One file per user, next to the user config: <user config without .json>.metrics.jsonl. CRs are keyed
 # by their repo on the forge, so any checkout of it can record. Append-only. One JSON line; exit 2 on error.
 set -uo pipefail
@@ -41,8 +42,18 @@ if [ "$OP" != report ]; then
   [ "$OP" = record ] || jq -es --arg r "$repo" --argjson n "$N" \
     'any(.[]; .event == "record" and .repo == $r and .cr == $n)' "$F" >/dev/null 2>&1 ||
     af_die "no record of $repo CR $N: run metrics record for it first"
-  line=$(jq -nc --arg op "$OP" --arg r "$repo" --argjson n "$N" --arg k "$KEY" --arg b "$BUG" --argjson bl "[$BL]" --argjson fi "$FI" \
-    '{event:$op, at:(now|todate), repo:$r, cr:$n} + if $op == "record" then {ticket:$k, blocking:$bl, fix_introduced:$fi} else {bug:$b} end')
+  models='{"implementer":[],"qa":[]}'
+  if [ "$OP" = record ]; then
+    . "$AF_LIB/qa.sh"; af_qa_load
+    for s in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/"${CLAUDE_CODE_SESSION_ID:-none}".jsonl; do
+      [ -f "$s" ] || continue
+      got=$(perl "$AF_LIB/agent-models.pl" "${s%/*}" "$KEY" "$(af_qa_prompt_regex "$N")" 2>/dev/null) &&
+        jq -e .qa >/dev/null 2>&1 <<<"$got" && models=$got
+      break
+    done
+  fi
+  line=$(jq -nc --arg op "$OP" --arg r "$repo" --argjson n "$N" --arg k "$KEY" --arg b "$BUG" --argjson bl "[$BL]" --argjson fi "$FI" --argjson m "$models" \
+    '{event:$op, at:(now|todate), repo:$r, cr:$n} + if $op == "record" then {ticket:$k, blocking:$bl, fix_introduced:$fi, models:$m} else {bug:$b} end')
   printf '%s\n' "$line" >>"$F" || af_die "cannot write $F"
   printf '%s\n' "$line"; exit 0
 fi
@@ -50,12 +61,18 @@ fi
 [ -f "$F" ] || F=/dev/null
 jq -cs '
   def id: [.repo, .cr];
+  def mean: if length > 0 then add / length * 100 | round / 100 else null end;
+  def names: if length > 0 then join("+") else "unknown" end;
   ([.[] | select(.event == "record")] | group_by(id) | map(last)) as $c
   | ([.[] | select(.event == "escape")] | unique_by([id, .bug])) as $e
   | ($c | length) as $n | ($c | map(.blocking | length)) as $r
   | {crs:$n, repos:($c | map(.repo) | unique | length), since:($c | map(.at) | min), until:($c | map(.at) | max),
-     rounds:{mean:(if $n > 0 then ($r | add) / $n * 100 | round / 100 else null end),
+     rounds:{mean:($r | mean),
              crs_by_count:($r | group_by(.) | map({key:(.[0] | tostring), value:length}) | from_entries)},
      blocking:{findings:($c | map(.blocking | add) | add // 0), crs_with_any:($c | map(select(.blocking | add > 0)) | length),
                fix_introduced:($c | map(.fix_introduced) | add // 0)},
-     escaped:{bugs:($e | length), crs:($e | map(id) | unique | length)}}' "$F"
+     escaped:{bugs:($e | length), crs:($e | map(id) | unique | length)},
+     by_model:($c | group_by([.models.implementer // [], .models.qa // []]) | map(
+       map(id) as $ids | {implementer:(.[0].models.implementer // [] | names), qa:(.[0].models.qa // [] | names),
+         crs:length, rounds_mean:(map(.blocking | length) | mean), findings:(map(.blocking | add) | add),
+         fix_introduced:(map(.fix_introduced) | add), escaped_bugs:([$e[] | select(id | IN($ids[]))] | length)}))}' "$F"

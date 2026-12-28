@@ -10,6 +10,8 @@
 #                       exit 0 passed (and every requested action done), 1 refused, 2 action failed
 #   af_qa_cleanup    -> {removed, kept, ...}: leftovers of finished rounds on a checkout
 #   af_qa_check      -> [{check, status: ok|warn|fail, detail}]: doctor's QA lines (read-only)
+#   af_qa_prompt_regex CR -> a Perl regex that the spawn prompt of every QA agent on CR matches
+#                       (bin/metrics finds their logs with it); nothing when there are none
 
 af_qa_load() {
   local a; a=$(af_get qa.adapter) || a=qa-panel

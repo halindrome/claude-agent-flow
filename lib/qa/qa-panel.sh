@@ -215,3 +215,7 @@ af_qa_cleanup() {
   jq -e . >/dev/null 2>&1 <<<"$c" || c='{"removed":[],"kept":[],"error":"qa-cleanup failed"}'
   printf '%s\n' "$c"
 }
+
+# Every reviewer prompt names the round's scratch dir, qa-cycle-<hash of the repo>-<CR>.
+# shortcut: matches CR in any repo of the project, fine while their CR numbers don't overlap
+af_qa_prompt_regex() { printf 'qa-cycle-[0-9a-f]+-%s(?![0-9])' "$1"; }

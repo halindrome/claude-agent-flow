@@ -8,3 +8,4 @@ af_qa_gate()      { jq -nc --arg r "$_none_why" '{decision:"refuse", fails:[{che
                       sha:"", target:"", approved_by:[], merged:false, merge_commit:""}'; exit 1; }
 af_qa_cleanup()   { jq -nc '{removed:[], kept:[]}'; }
 af_qa_check()     { jq -nc '[{check:"qa", status:"warn", detail:"qa.adapter none: no review rounds; every change request waits for a person"}]'; }
+af_qa_prompt_regex() { :; }
