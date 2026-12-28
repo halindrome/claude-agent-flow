@@ -3,9 +3,9 @@
 `tracker.kind` names where the tickets live: `jira`, `github`, `gitlab`, or `none`. It is
 independent of `forge`: code on GitLab with issues in Jira or on GitHub is fine.
 
-The flow needs these operations from a tracker: **get**, **create**, **link (blocks)**,
+The flow needs these operations from a tracker: **get**, **create**, **update**, **link (blocks)**,
 **transition**, and, for reading, **comments** and **children**. `bin/issue` provides them for
-every kind except `none`. get, create, link, and transition print the issue as one JSON line:
+every kind except `none`. get, create, update, link, and transition print the issue as one JSON line:
 `{key, title, body, state: open|closed, labels, url, target, status, parent, blocked_by}`.
 `get --comments` adds `comments: [{author, created, body}]`, oldest first. `children` prints
 `[{key, title, status}]`, the issues whose parent is the key. Keys are `ABC-12` on Jira and
@@ -17,6 +17,7 @@ every kind except `none`. get, create, link, and transition print the issue as o
 issue get        --key N [--comments]
 issue children   --key N
 issue create     --title T --body-file F [--target NAME] [--status NAME] [--parent N] [--blocked-by N]... [--label L]... [--fields JSON]
+issue update     --key N [--title T] [--body-file F] [--fields JSON]
 issue comment    --key N --body-file F
 issue link       --blocker A --blocked B
 issue transition --key N --to NAME [--close]
@@ -36,6 +37,7 @@ Conventions. Each one works on every tier of both forges:
 | done | `--close` on the transition |
 | A blocks B | a line `Blocked by #A` in B's body, one per line |
 | epic membership | label `parent:<N>` and a line `Part of #N`; `children` lists by that label, open and closed, never pull requests |
+| update | replaces the title or the body; `Blocked by` and `Part of` lines the new body lacks are carried over, so an edit never drops a link |
 | comments | issue comments (GitLab: notes, minus system notes) |
 
 Native issue dependencies, GitHub sub-issues, and GitLab epics or `blocks` links depend on the
@@ -46,6 +48,8 @@ plan tier. They are not used until a live check on a scratch repo shows which ar
 - labels that don't exist yet are created on first use;
 - linking an edge that is already there writes nothing;
 - `children` finds issues by their parent label.
+
+**`update` has run only against stubs** so far, on every tracker.
 
 **UNVERIFIED on GitLab:** the same ops have run only against stubs. GitLab documents that a new
 label is created on use, but this has not been checked live.
@@ -76,6 +80,7 @@ How each operation maps:
 | comment | `POST issue/{key}/comment`; the body is wiki markup. GitHub: an issue comment; GitLab: a note (no URL comes back) |
 | children | `GET search/jql` with `parent = KEY` (Cloud removed the old `search`) |
 | create | `POST issue`, then one `Blocks` link per `--blocked-by`, then the `--status` transition. `--fields '{"fixVersions":[{"name":"1.2"}]}'` adds fields (merged after `required_fields`, before the ones create sets itself, so it cannot change those). GitHub/GitLab refuse `--fields` |
+| update | `PUT issue/{key}` with only the fields given. `--fields` sets each field to the value given, so a list replaces the old list |
 | link (blocks) | `POST issueLink`, type `Blocks`, with **`inwardIssue` the blocker** and `outwardIssue` the blocked issue |
 | transition | find the transition whose name or target-status name matches (case-insensitive), then `POST` its id. Ids differ per issue type, so none is hard-coded. A no-op if the issue is already in that status. `--close` is ignored, because Jira closes by status |
 

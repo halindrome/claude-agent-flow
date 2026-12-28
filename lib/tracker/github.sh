@@ -21,6 +21,7 @@ _it_children() { # pull requests carry labels too: drop them
   jq -c '.[] | select(has("pull_request") | not)' <<<"$r" | _tg_raw | jq -sc .
 }
 _it_set_body() { _tg "issues/$1" -X PATCH -f body="$2" >/dev/null; }
+_it_set_title() { _tg "issues/$1" -X PATCH -f title="$2" >/dev/null; }
 _it_set_labels() { # GitHub replaces the whole label set with NEW
   local a=() l
   while IFS= read -r l; do [ -n "$l" ] && a+=(-f "$l"); done <<<"$(_tg_labels "$3")"

@@ -17,6 +17,7 @@ _it_comments() { # notes, minus GitLab's own system notes (label changes and the
 _it_comment() { local r; r=$(_tl "issues/$1/notes" -X POST -f body="$2") || return 1; jq -c '{id:(.id|tostring), url:null}' <<<"$r"; }
 _it_children() { local r; r=$(_tl "issues?labels=parent:$1&per_page=100") || return 1; jq -c '.[]' <<<"$r" | _tl_raw | jq -sc .; }
 _it_set_body() { _tl "issues/$1" -X PUT -f description="$2" >/dev/null; }
+_it_set_title() { _tl "issues/$1" -X PUT -f title="$2" >/dev/null; }
 _it_set_labels() { # GitLab adds and removes in place: the difference between OLD and NEW
   local rm add a=()
   add=$(_tl_csv "$(jq -nc --argjson o "$2" --argjson n "$3" '$n - $o')") || return 1

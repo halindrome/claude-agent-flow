@@ -94,6 +94,19 @@ for F in github gitlab; do
   eq "link: an issue cannot block itself" "$(iss link --blocker 22 --blocked 22 | jq -r .error)" "an issue cannot block itself"
   no_unmatched "$F link"
 
+  jq -n '{n:23, b:"Old\r\n\r\nPart of #9\r\nBlocked by #3\nBlocked by #4", l:[]}' | mk | fx "$F-23.json"
+  printf 'New text\n\nBlocked by #4\n' >"$TMP/up.md"
+  stub_reset; rule "$G/23 -X P*" -; rule "$G/23" "$F-23.json"
+  eq "update: returns the issue" "$(iss update --key 23 --body-file "$TMP/up.md" | jq -r .key)" "#23"
+  eq "update: the new body, with the link lines it lacks carried over" "$(field_of $BODY)" "New text${NL}${NL}Blocked by #4${NL}${NL}Part of #9${NL}Blocked by #3"
+  eq "update: a title not given is not sent" "$(field_of title)" ""
+  stub_reset; rule "$G/23 -X P*" -; rule "$G/23" "$F-23.json"
+  iss update --key 23 --title "New title" >/dev/null
+  eq "update: a title alone leaves the body" "$(field_of title)/$(field_of $BODY)" "New title/"
+  : >"$STUB_DIR/calls"
+  eq "update: --fields refused before any write" "$(iss update --key 23 --title X --fields '{"a":1}' | jq -r .error | grep -c Jira-only) $(grep -c -- '-X P' "$STUB_DIR/calls")" "1 0"
+  no_unmatched "$F update"
+
   if [ $F = github ]; then
     echo '[{"user":{"login":"ann"},"created_at":"t1","body":"root cause: X"}]' | fx "$F-cm.json"
     { jq -n '{n:30, b:"", l:["parent:9","status:Ready"]}' | mk; echo '{"number":31,"pull_request":{},"title":"PR","body":"","state":"open","labels":[{"name":"parent:9"}],"html_url":"u"}'
@@ -118,6 +131,9 @@ for F in github gitlab; do
   eq "comment: key, id, url" "$out" "{\"key\":\"#22\",\"id\":\"77\",\"url\":$CU}"
   no_unmatched "$F comment"
 done
+eq "update needs something to change" "$(iss update --key 22 | jq -r .error)" "issue update: needs --key and at least one of --title, --body-file, --fields"
+: >"$TMP/empty.md"
+eq "update: an empty body file never wipes the body" "$(iss update --key 22 --body-file "$TMP/empty.md" | jq -r .error)" "issue update: --body-file is missing or empty: $TMP/empty.md"
 eq "comment needs a body file" "$(iss comment --key 22 --body-file "$TMP/none.md" | jq -r .error)" "issue comment: needs --key and an existing --body-file"
 eq "issue forges refuse --fields, before any call" "$(: >"$STUB_DIR/calls"; iss create --title T --body-file "$TMP/body.md" --fields '{"a":1}' | jq -r .error) $(grep -c POST "$STUB_DIR/calls")" "issue create failed: --fields is Jira-only: issues here have labels, not fields 0"
 eq "gitlab: a label with a comma is refused" "$(iss create --title T --body-file "$TMP/body.md" --label 'a,b' | jq -r .error | grep -c 'contains a comma')" 1
@@ -189,6 +205,15 @@ cp "$TMP/jira-cfg0" "$P/.claude/agent-flow.json"
 echo '{"errorMessages":[],"errors":{"fixVersions":"Fix versions is required."}}' | fx j-400.json
 stub_reset; rule "$J POST * $U/issue -H*" j-400.json 22
 eq "a refusal carries Jira's reason" "$(iss create --title T --body-file "$TMP/body.md" | jq -r .error)" "issue create failed: Jira refused POST issue: fixVersions: Fix versions is required."
+stub_reset; rule "$J PUT * $U/issue/ABC-20 -H*" -; rule "$J GET * $U/issue/ABC-20?fields=*" j-20.json
+printf 'h3. New\n* see ABC-21' >"$TMP/ju.md"
+eq "update: returns the issue" "$(iss update --key abc-20 --title T2 --body-file "$TMP/ju.md" --fields '{"fixVersions":[{"name":"1.2"}]}' | jq -r .key)" ABC-20
+eq "update: title, body, and fields in one PUT" "$(data_of issue/ABC-20 | jq -c .fields)" '{"fixVersions":[{"name":"1.2"}],"summary":"T2","description":"h3. New\n* see ABC-21"}'
+iss update --key abc-20 --fields '{"labels":["a"]}' >/dev/null
+eq "update: only what was given is sent" "$(data_of issue/ABC-20 | jq -c .fields)" '{"labels":["a"]}'
+no_unmatched "jira update"
+stub_reset; rule "$J PUT * $U/issue/ABC-20 -H*" j-400.json 22
+eq "update: a refusal carries Jira's reason" "$(iss update --key abc-20 --title X | jq -r .error)" "issue update failed: Jira refused PUT issue/ABC-20: fixVersions: Fix versions is required."
 echo '{"id":"10001"}' | fx j-c.json
 stub_reset; rule "$J POST * $U/issue/ABC-20/comment -H*" j-c.json
 printf 'h3. Merged\n* !5' >"$TMP/jc.md"

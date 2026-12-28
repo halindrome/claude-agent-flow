@@ -8,6 +8,9 @@
 #       --fields (Jira only): an object merged into the new issue's fields, e.g.
 #       '{"fixVersions":[{"name":"1.2"}]}'. It cannot override project, summary, or the other
 #       fields create sets itself. GitHub/GitLab refuse it: they have no such fields.
+#   issue update     --key K [--title T] [--body-file F] [--fields JSON]   at least one; the rest is kept
+#       The body is replaced. GitHub/GitLab keep its "Blocked by #N" and "Part of #N" lines: those
+#       are the links. --fields (Jira only) sets fields as they are given: a list replaces the list.
 #   issue comment    --key K --body-file F       -> {key, id, url}; Jira bodies are wiki markup
 #   issue link       --blocker A --blocked B     A blocks B (idempotent)
 #   issue transition --key K --to NAME [--close]
@@ -15,7 +18,7 @@
 # GitLab 12 or #12. One JSON line (the issue) on stdout.
 set -uo pipefail
 . "$(dirname "$0")/../lib/common.sh"
-[ $# -ge 1 ] || af_die "usage: issue get|children|create|comment|link|transition [flags]"
+[ $# -ge 1 ] || af_die "usage: issue get|children|create|update|comment|link|transition [flags]"
 OP=$1; shift
 ROOT="" K="" TITLE="" BF="" TGT="" ST="" PAR="" A="" B="" TO="" CLOSE=0 CMT=0 FLD=""; BLK=(); LBL=()
 while [ $# -gt 0 ]; do case $1 in
@@ -48,6 +51,11 @@ case $OP in
     if [ -n "$FLD" ]; then jq -e 'type == "object"' <<<"$FLD" >/dev/null 2>&1 || af_die "issue create: --fields must be a JSON object"; fi
     export AF_TR_FIELDS=$FLD
     run af_tr_create "$TITLE" "$(cat "$BF")" "$TGT" "$ST" "$PAR" "$(jq -nc '$ARGS.positional' --args ${LBL[@]+"${LBL[@]}"})" "$BJ" ;;
+  update) [ -n "$K" ] && [ -n "$TITLE$BF$FLD" ] || af_die "issue update: needs --key and at least one of --title, --body-file, --fields"
+    [ -z "$BF" ] || [ -s "$BF" ] || af_die "issue update: --body-file is missing or empty: $BF"
+    if [ -n "$FLD" ]; then jq -e 'type == "object"' <<<"$FLD" >/dev/null 2>&1 || af_die "issue update: --fields must be a JSON object"; fi
+    export AF_TR_FIELDS=$FLD
+    run af_tr_update "$K" "$TITLE" "$([ -z "$BF" ] || cat "$BF")" ;;
   comment) [ -n "$K" ] && [ -f "$BF" ] || af_die "issue comment: needs --key and an existing --body-file"
     run af_tr_comment "$K" "$(cat "$BF")" ;;
   link) [ -n "$A" ] && [ -n "$B" ] || af_die "issue link: needs --blocker and --blocked"

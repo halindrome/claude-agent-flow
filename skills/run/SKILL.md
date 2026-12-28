@@ -67,7 +67,9 @@ The coordinator is the bottleneck: a long run compacts you. So:
   | mr-open, in QA, approved, merged into the epic branch | `tracker.in_review` |
   | merged into the base (epic children: when the epic merges) | `tracker.ready_for_qa` (§6) |
 - **Mechanics go through the scripts, one call each.** Never paste a preflight file, a note, or a
-  pipeline listing into the conversation.
+  pipeline listing into the conversation. Run each script as its own Bash call: no loops, and no
+  Python or tracker API calls of your own around them. Claude Code stops for the user's approval on
+  a command it can't parse. Change plan files with Edit, not from a script.
 - **Don't poll and don't narrate waiting.** Run `ci-wait` and agents in the background, then end
   the turn: the notification wakes you.
 - **Side questions go to a general-purpose subagent.** Only its summary enters your context.
@@ -103,6 +105,8 @@ these differences:
      markup, `h3.` and `*`; GitHub and GitLab: Markdown). Keep the bullets flat: QA lifts the
      Expected bullets as acceptance criteria.
    - Then `issue link --blocker A --blocked B` for each blocks edge.
+   - A body that names other plan tickets (`T1`) gets their keys once they exist:
+     `issue update --key K --body-file F`. It also changes a title, or Jira fields with `--fields`.
    - Write the keys back into the plan file, and start the ledger.
 6. In each repo the plan touches, make sure the epic branch exists. If the base branch the user
    gave is already on the remote (`git -C <repo> ls-remote --heads origin <base>`), it is the epic

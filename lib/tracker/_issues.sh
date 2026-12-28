@@ -4,7 +4,7 @@
 #   label parent:<N> + body line "Part of #N"     = epic membership
 #   body line "Blocked by #N" (one per line)       = a blocks link
 # Each forge file provides the primitives: _it_get N (raw {number,title,body,state,labels,url}),
-# _it_create TITLE BODY LABELS_JSON (raw), _it_set_body N BODY, _it_set_labels N OLD NEW [close],
+# _it_create TITLE BODY LABELS_JSON (raw), _it_set_body N BODY, _it_set_title N TITLE, _it_set_labels N OLD NEW [close],
 # _it_comments N ([{author,created,body}]), _it_comment N BODY ({id,url}), _it_children N (raw array).
 # ponytail: native dependencies, sub-issues, and GitLab epics wait for a live tier check.
 
@@ -30,6 +30,19 @@ af_tr_create() { # TITLE BODY TARGET STATUS PARENT LABELS BLOCKED
     + (if $t=="" then [] else ["target:"+$t] end) + (if $s=="" then [] else ["status:"+$s] end)
     + (if $p=="" then [] else ["parent:"+$p] end)' <<<"$6")
   r=$(_it_create "$1" "$body" "$labels") || return 1; _tr_norm <<<"$r"
+}
+
+af_tr_update() { # KEY TITLE BODY: link lines the new body lacks are carried over from the old one
+  local n cur body; n=$(_it_n "$1")
+  [ -z "${AF_TR_FIELDS:-}" ] || { echo "--fields is Jira-only: issues here have labels, not fields" >&2; return 1; }
+  if [ -n "$3" ]; then
+    cur=$(af_tr_get "$n") || return 1
+    body=$(jq -r --arg b "$3" 'def links: [split("\n")[] | sub("\\s+$"; "") | select(test("^(Blocked by|Part of) #[0-9]+$"))];
+      ((.body | links) - ($b | links)) as $keep | $b + (if $keep == [] then "" else "\n\n" + ($keep | join("\n")) end)' <<<"$cur") || return 1
+    _it_set_body "$n" "$body" || return 1
+  fi
+  if [ -n "$2" ]; then _it_set_title "$n" "$2" || { [ -z "$3" ] || echo "the body was updated, but the title was not" >&2; return 1; }; fi
+  af_tr_get "$n"
 }
 
 af_tr_link() { # BLOCKER BLOCKED: a "Blocked by" line in BLOCKED's body

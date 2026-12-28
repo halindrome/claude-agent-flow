@@ -73,6 +73,13 @@ af_tr_create() { # TITLE BODY TARGET STATUS PARENT LABELS BLOCKED
   af_tr_get "$k"
 }
 
+af_tr_update() { # KEY TITLE BODY
+  local ex=${AF_TR_FIELDS:-}; [ -n "$ex" ] || ex='{}'
+  _jr PUT "issue/$1" "$(jq -nc --arg t "$2" --arg b "$3" --argjson ex "$ex" '{fields: ($ex
+    + (if $t == "" then {} else {summary:$t} end) + (if $b == "" then {} else {description:$b} end))}')" >/dev/null || return 1
+  af_tr_get "$1"
+}
+
 af_tr_link() { # BLOCKER BLOCKED
   # POST {inwardIssue: A, outwardIssue: B} of type Blocks means "A blocks B". Checked 2026-12-17 on six
   # live links: Jira stores the body as posted, and A's own view says "blocks" B. (A common reading

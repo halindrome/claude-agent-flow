@@ -7,6 +7,7 @@
 #   af_tr_get KEY
 #   af_tr_create TITLE BODY TARGET STATUS PARENT LABELS_JSON BLOCKED_BY_JSON
 #                                       (env AF_TR_FIELDS: extra Jira fields, a JSON object)
+#   af_tr_update KEY TITLE BODY         an empty TITLE or BODY is left as it is (AF_TR_FIELDS as above)
 #   af_tr_link BLOCKER BLOCKED          idempotent
 #   af_tr_comment KEY BODY              -> {key, id, url} (url null on GitLab)
 #   af_tr_transition KEY NAME CLOSE     CLOSE=1: close it too (issue forges; Jira closes by status)
