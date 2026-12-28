@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared by the GitHub and GitLab issue adapters: the tier-agnostic conventions.
+# Shared by the GitHub, GitLab, and Forgejo issue adapters: the tier-agnostic conventions.
 #   label target:<name>  = the router field      label status:<name> = the workflow state
 #   label parent:<N> + body line "Part of #N"     = epic membership
 #   body line "Blocked by #N" (one per line)       = a blocks link

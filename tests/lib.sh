@@ -9,7 +9,7 @@ finish() { echo; echo "passed $PASS, failed $FAIL"; [ "$FAIL" -eq 0 ]; }
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 export AGENT_FLOW_USER_CONFIG="$TMP/no-user-layer.json"
-unset AGENT_FLOW_ROOT GITLAB_TOKEN GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN AF_QA_PANEL_DIR ATLASSIAN_USER_EMAIL ATLASSIAN_API_TOKEN
+unset AGENT_FLOW_ROOT GITLAB_TOKEN GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN AF_QA_PANEL_DIR ATLASSIAN_USER_EMAIL ATLASSIAN_API_TOKEN FORGEJO_TOKEN
 
 # --- network stubs: glab, gh, docker, curl answer only from fixtures -----------------------------
 stub_init() {

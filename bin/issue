@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# issue: the flow's tracker operations on Jira, GitHub issues, or GitLab issues (tracker.kind).
+# issue: the flow's tracker operations on Jira, or on GitHub, GitLab, or Forgejo issues (tracker.kind).
 # See lib/tracker.sh and docs/TRACKERS.md.
 #   issue get        --key K [--comments]    --comments adds comments:[{author,created,body}]
 #   issue children   --key K                 [{key,title,status}]: the issues whose parent is K
@@ -7,15 +7,15 @@
 #                    [--blocked-by K]... [--label L]... [--fields JSON]
 #       --fields (Jira only): an object merged into the new issue's fields, e.g.
 #       '{"fixVersions":[{"name":"1.2"}]}'. It cannot override project, summary, or the other
-#       fields create sets itself. GitHub/GitLab refuse it: they have no such fields.
+#       fields create sets itself. The others refuse it: they have no such fields.
 #   issue update     --key K [--title T] [--body-file F] [--fields JSON]   at least one; the rest is kept
-#       The body is replaced. GitHub/GitLab keep its "Blocked by #N" and "Part of #N" lines: those
+#       The body is replaced. The others keep its "Blocked by #N" and "Part of #N" lines: those
 #       are the links. --fields (Jira only) sets fields as they are given: a list replaces the list.
 #   issue comment    --key K --body-file F       -> {key, id, url}; Jira bodies are wiki markup
 #   issue link       --blocker A --blocked B     A blocks B (idempotent)
 #   issue transition --key K --to NAME [--close]
-# Every command: [--root DIR]. Keys: Jira ABC-12 (or a bare 12 in tracker.project); GitHub and
-# GitLab 12 or #12. One JSON line (the issue) on stdout.
+# Every command: [--root DIR]. Keys: Jira ABC-12 (or a bare 12 in tracker.project); the
+# others 12 or #12. One JSON line (the issue) on stdout.
 set -uo pipefail
 . "$(dirname "$0")/../lib/common.sh"
 [ $# -ge 1 ] || af_die "usage: issue get|children|create|update|comment|link|transition [flags]"

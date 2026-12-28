@@ -20,16 +20,16 @@
     "tracker": {
       "type": "object",
       "properties": {
-        "kind": { "enum": ["jira", "github", "gitlab", "none"], "description": "checked. The issue system; independent of forge (code on GitHub with issues in Jira is fine). none keeps everything in the plan file." },
-        "project": { "type": "string", "description": "jira: the project key. github: owner/repo. gitlab: group/project path. Defaults to the code repo when the tracker is the same forge; required otherwise." },
-        "url": { "type": "string", "description": "jira: the site, e.g. https://example.atlassian.net. Required for jira." },
+        "kind": { "enum": ["jira", "github", "gitlab", "forgejo", "none"], "description": "checked. The issue system; independent of forge (code on GitHub with issues in Jira is fine). none keeps everything in the plan file." },
+        "project": { "type": "string", "description": "jira: the project key. github, forgejo: owner/repo. gitlab: group/project path. Defaults to the code repo when the tracker is the same forge; required otherwise." },
+        "url": { "type": "string", "description": "jira: the site, e.g. https://example.atlassian.net. forgejo: the instance, e.g. https://forgejo.example. Required for both." },
         "issue_type": { "type": "string", "description": "jira: the issue type bin/issue create uses (default Task)." },
         "auth": {
           "type": "object",
-          "description": "jira: NAMES of the env vars holding the credentials, never the values.",
+          "description": "jira, forgejo: NAMES of the env vars holding the credentials, never the values.",
           "properties": {
-            "email_env": { "type": "string", "description": "default ATLASSIAN_USER_EMAIL" },
-            "token_env": { "type": "string", "description": "default ATLASSIAN_API_TOKEN" }
+            "email_env": { "type": "string", "description": "jira only; default ATLASSIAN_USER_EMAIL" },
+            "token_env": { "type": "string", "description": "default ATLASSIAN_API_TOKEN (forgejo: FORGEJO_TOKEN)" }
           }
         },
         "host": { "type": "string", "description": "github/gitlab: the issues' host. Defaults to origin's host when the tracker is the same forge, else github.com / gitlab.com." },

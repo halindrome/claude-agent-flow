@@ -65,6 +65,56 @@ ticket ────────────────────────�
 - **Project facts live in the project.** Branches, test commands, and limits come from
   `.claude/agent-flow.json` and the notes it names, not from the plugin.
 
+## One set of commands for every tool
+
+Teams keep tickets and code in different places. The agents don't need to know where: they run the
+flow's own commands, and an adapter picked by `.claude/agent-flow.json` turns each one into the right
+API calls. There are two separate layers, because tickets and code needn't live together. Code on
+GitLab with tickets in Jira is fine.
+
+**Tickets: `bin/issue`,** set by `tracker.kind`:
+
+| Command | What it does | Jira | GitHub, GitLab, and Forgejo issues |
+|---|---|---|---|
+| `issue get` | reads a ticket, with `--comments` if asked | issue fields | issue and its labels |
+| `issue children` | lists an epic's tickets | issues whose parent is the epic | issues labelled `parent:<N>` |
+| `issue create` | creates a ticket for a target | the project's required fields are filled in | labels for target, status, and parent |
+| `issue update` | changes the title or body, and Jira fields | only the fields given | keeps the lines that hold links |
+| `issue comment` | adds a comment | comment | comment (GitLab: note) |
+| `issue link` | marks that one ticket blocks another | a `Blocks` link | a `Blocked by #N` line in the body |
+| `issue transition` | moves a ticket to a status | finds the workflow transition by name | swaps the `status:` label |
+
+`get`, `create`, `update`, `link`, and `transition` all answer with the same JSON, whichever tracker is
+behind them. For example:
+
+```
+bin/issue get --root <project> --key ABC-12
+{"key":"ABC-12","title":"...","body":"...","state":"open","labels":[],"url":"...",
+ "target":"api","status":"In Progress","parent":"ABC-1","blocked_by":["ABC-3"]}
+```
+
+Forgejo is supported for tickets only: the code itself must be on GitLab or GitHub.
+
+With `tracker.kind` `none`, the plan file holds the tickets and `issue` refuses to run. Setup, and
+exactly how each command maps, is in `docs/TRACKERS.md`.
+
+**Code: the change request commands,** set by `forge`. A change request is a GitLab merge request or a
+GitHub pull request:
+
+| Command | What it does |
+|---|---|
+| `cr-create` | opens a change request, or updates the description of the open one |
+| `ci-wait` | waits for CI on one exact commit, and can retry failed jobs once |
+| `qa` | runs review rounds, posts their notes, and holds the gate that approves and merges |
+| `post-merge` | cleans up the worktree and branches after a merge |
+
+Each command's options are in the comment at the top of its file in `bin/`.
+
+These commands also hold the safety checks. For example, `qa gate` won't merge into a branch you
+haven't allowed, and Jira credentials are never put on a command line, where other programs could see
+them. An agent that calls Jira or GitLab directly skips those checks, so the `run` skill tells the
+coordinator not to.
+
 ## Results so far
 
 A snapshot from 17 to 27 December 2026, one person's projects, counted by hand from the plan files.

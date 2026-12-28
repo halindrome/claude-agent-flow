@@ -81,6 +81,10 @@ else
       if r=$(glab api --hostname "$AF_TR_HOST" "projects/$e" 2>&1); then
         [ "$(jq -r .issues_enabled <<<"$r")" = true ] && say tracker ok "gitlab issues on $AF_TR_SLUG" || say tracker fail "issues are disabled on $AF_TR_SLUG"
       else say tracker fail "glab cannot read $AF_TR_SLUG on $AF_TR_HOST"; fi ;;
+    forgejo)
+      if r=$(_tf GET "repos/$AF_TR_SLUG" 2>&1); then
+        [ "$(jq -r .has_issues <<<"$r")" = true ] && say tracker ok "forgejo issues on $AF_TR_SLUG" || say tracker fail "issues are disabled on $AF_TR_SLUG"
+      else say tracker fail "forgejo $AF_TR_URL: $(head -c 200 <<<"$r")"; fi ;;
   esac
   if af_get tracker.ready_for_qa >/dev/null 2>&1; then
     miss=; for s in in_progress in_review; do af_get tracker.$s >/dev/null 2>&1 || miss="$miss tracker.$s"; done

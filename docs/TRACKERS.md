@@ -1,6 +1,6 @@
 # Issue trackers
 
-`tracker.kind` names where the tickets live: `jira`, `github`, `gitlab`, or `none`. It is
+`tracker.kind` names where the tickets live: `jira`, `github`, `gitlab`, `forgejo`, or `none`. It is
 independent of `forge`: code on GitLab with issues in Jira or on GitHub is fine.
 
 The flow needs these operations from a tracker: **get**, **create**, **update**, **link (blocks)**,
@@ -9,9 +9,10 @@ every kind except `none`. get, create, update, link, and transition print the is
 `{key, title, body, state: open|closed, labels, url, target, status, parent, blocked_by}`.
 `get --comments` adds `comments: [{author, created, body}]`, oldest first. `children` prints
 `[{key, title, status}]`, the issues whose parent is the key. Keys are `ABC-12` on Jira and
-`#12` on GitHub and GitLab.
+`#12` on GitHub, GitLab, and Forgejo.
 
-## GitHub and GitLab issues: `bin/issue`
+These commands are the same for every tracker. For what each one is for, see "One set of commands for
+every tool" in `docs/HOW-IT-WORKS.md`.
 
 ```
 issue get        --key N [--comments]
@@ -23,11 +24,15 @@ issue link       --blocker A --blocked B
 issue transition --key N --to NAME [--close]
 ```
 
-Where the issues live: `tracker.project` (`owner/repo`, `group/project`) on `tracker.host`. When
+## GitHub, GitLab, and Forgejo issues
+
+On GitHub and GitLab, the issues live in `tracker.project` (`owner/repo`, `group/project`) on `tracker.host`. When
 `tracker.kind` equals `forge`, both default to the project root's `origin`. Otherwise
 `tracker.project` is required, and `tracker.host` defaults to `github.com` / `gitlab.com`.
 
-Conventions. Each one works on every tier of both forges:
+For Forgejo, see its own section below; the conventions here apply to it too.
+
+Conventions. Each one works on every tier of GitHub and GitLab:
 
 | Flow concept | On the issue |
 |---|---|
@@ -49,12 +54,33 @@ plan tier. They are not used until a live check on a scratch repo shows which ar
 - linking an edge that is already there writes nothing;
 - `children` finds issues by their parent label.
 
-**`update` has run only against stubs** so far, on every tracker.
+**`update` has run live only on Forgejo** so far; on the other trackers, only against stubs.
 
 **UNVERIFIED on GitLab:** the same ops have run only against stubs. GitLab documents that a new
 label is created on use, but this has not been checked live.
 
-## Jira: `bin/issue` over the REST API
+## Forgejo
+
+Tickets only. `forge` must still be `gitlab` or `github`: the flow can't open, review, or merge
+Forgejo pull requests.
+
+| Key | Meaning |
+|---|---|
+| `tracker.url` | the instance, e.g. `https://forgejo.example` (required; a port or sub-path is fine) |
+| `tracker.project` | `owner/repo` (required) |
+| `tracker.auth.token_env` | the **name** of the env var holding an access token (default `FORGEJO_TOKEN`). The token needs the scopes `write:issue`, `read:repository`, and, when an organization owns the repo, `read:organization` (without it, a label the organization already has is created again in the repo). It reaches curl on stdin, never in argv |
+
+What differs from GitHub:
+- Forgejo takes labels by id, so `bin/issue` looks each one up in the repo, then in the owning
+  organization, and creates it in the repo if neither has it.
+- Forgejo ignores a label filter it doesn't know and returns every issue, so `children` checks the
+  label again itself.
+
+**Checked live on Forgejo 17.0.5 (2026-12-28, a throwaway container):** every `issue` command, with
+those scopes, on an organization's repo with more than one page of labels. Gitea's API is similar,
+but it has not been tried.
+
+## Jira, over the REST API
 
 `bin/issue` talks to Jira's REST API v2 directly. It uses v2 because v2 bodies are plain text,
 not ADF.
@@ -79,7 +105,7 @@ How each operation maps:
 | get --comments | also `GET issue/{key}/comment`; bodies are wiki markup, like the description |
 | comment | `POST issue/{key}/comment`; the body is wiki markup. GitHub: an issue comment; GitLab: a note (no URL comes back) |
 | children | `GET search/jql` with `parent = KEY` (Cloud removed the old `search`) |
-| create | `POST issue`, then one `Blocks` link per `--blocked-by`, then the `--status` transition. `--fields '{"fixVersions":[{"name":"1.2"}]}'` adds fields (merged after `required_fields`, before the ones create sets itself, so it cannot change those). GitHub/GitLab refuse `--fields` |
+| create | `POST issue`, then one `Blocks` link per `--blocked-by`, then the `--status` transition. `--fields '{"fixVersions":[{"name":"1.2"}]}'` adds fields (merged after `required_fields`, before the ones create sets itself, so it cannot change those). The others refuse `--fields` |
 | update | `PUT issue/{key}` with only the fields given. `--fields` sets each field to the value given, so a list replaces the old list |
 | link (blocks) | `POST issueLink`, type `Blocks`, with **`inwardIssue` the blocker** and `outwardIssue` the blocked issue |
 | transition | find the transition whose name or target-status name matches (case-insensitive), then `POST` its id. Ids differ per issue type, so none is hard-coded. A no-op if the issue is already in that status. `--close` is ignored, because Jira closes by status |

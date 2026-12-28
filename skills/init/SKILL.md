@@ -45,7 +45,7 @@ Use AskUserQuestion, at most four questions per call. **Every question's first o
 detect found**, marked "(Detected)". Don't ask about anything detect settled beyond doubt (for
 example, the forge when the host is github.com). Ask in this order:
 
-1. **Tracker.** Offer `tracker_hints` first: Jira, the forge's own issues, or none (the plan file
+1. **Tracker.** Offer `tracker_hints` first: Jira, the forge's own issues, Forgejo issues, or none (the plan file
    holds the tickets). Then ask only what the chosen kind needs:
    - jira: `url`, `project`, and the env var **names** for the email and token (defaults
      `ATLASSIAN_USER_EMAIL` / `ATLASSIAN_API_TOKEN`; never ask for or store the values). Optionally
@@ -53,6 +53,8 @@ example, the forge when the host is github.com). Ask in this order:
      `in_review` (CR open, in QA, or merged into its epic), and `ready_for_qa` (merged into the
      base). Ask for all three together; an unset one is never transitioned.
    - github / gitlab: `project` only when the issues live in a different repo from the code.
+   - forgejo: `url`, `project` (`owner/repo`), and the env var **name** for the token (default
+     `FORGEJO_TOKEN`; never the value).
    See `${CLAUDE_PLUGIN_ROOT}/docs/TRACKERS.md` for the rest.
 2. **Targets.** One per proposed target. For each, ask for the narrow test command (the one an
    implementer runs on the tests it touched), proposing one from `markers`: `package.json` →

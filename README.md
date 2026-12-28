@@ -36,7 +36,7 @@ copy in Claude Code's cache. To refresh the copy, bump `version` in `.claude-plu
 
 - how it works, and how well: `docs/HOW-IT-WORKS.md`
 - configuration: `docs/CONFIG.md`
-- trackers: `docs/TRACKERS.md`
+- tickets in Jira, GitHub, GitLab, or Forgejo, through one `issue` command: `docs/TRACKERS.md`
 - the contract with the agents: `docs/AGENTS.md`
 
 Tests: `tests/run.sh`.

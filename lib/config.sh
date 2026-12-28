@@ -97,7 +97,7 @@ case "$cmd" in
         (keys - $allowed | .[] | "unknown top-level key: \(.)"),
         (if .version != 1 then "version must be 1" else empty end),
         (if has("forge") and (.forge | IN("gitlab","github") | not) then "forge must be gitlab or github" else empty end),
-        (if (.tracker.kind // "none") | IN("jira","github","gitlab","none") | not then "tracker.kind must be jira, github, gitlab, or none" else empty end),
+        (if (.tracker.kind // "none") | IN("jira","github","gitlab","forgejo","none") | not then "tracker.kind must be jira, github, gitlab, forgejo, or none" else empty end),
         (if (.branches.topology // "mr-target") | IN("branchconfig","mr-target") | not then "branches.topology must be branchconfig or mr-target" else empty end),
         (if (.branches.protected // []) | strs | not then "branches.protected must be an array of strings" else empty end),
         (if (.autonomy.may_merge_into // []) | strs | not then "autonomy.may_merge_into must be an array of strings" else empty end),

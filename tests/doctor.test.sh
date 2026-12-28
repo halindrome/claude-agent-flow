@@ -84,6 +84,10 @@ eq "invalid config: fail, stop there, exit 1" "$(st config "$out") $(grep -c che
 jq 'del(.tracker.url)' "$TMP/good.json" >"$P/.claude/agent-flow.json"
 setup_ok; out=$(doc)
 eq "jira without tracker.url: fail, with the fix" "$(det tracker "$out")" "tracker.kind jira needs tracker.url (https://<site>.atlassian.net)"
+jq '.tracker = {kind:"forgejo", url:"https://fj.example", project:"acme/app"}' "$TMP/good.json" >"$P/.claude/agent-flow.json"
+setup_ok; echo '{"has_issues":true}' | fx fj.json; rule "curl *fj.example/api/v1/repos/acme/app" fj.json
+eq "forgejo: issues readable" "$(det tracker "$(FORGEJO_TOKEN=t doc)")" "forgejo issues on acme/app"
+eq "forgejo without a token: fail" "$(st tracker "$(doc)")" fail
 eq "no ready_for_qa: no tracker-states line" "$(st tracker-states "$(cp "$TMP/good.json" "$P/.claude/agent-flow.json"; setup_ok; doc)")" ""
 jq '.tracker.ready_for_qa = "Needs QA" | .tracker.in_review = "In Review"' "$TMP/good.json" >"$P/.claude/agent-flow.json"
 setup_ok; out=$(doc)

@@ -138,6 +138,75 @@ eq "comment needs a body file" "$(iss comment --key 22 --body-file "$TMP/none.md
 eq "issue forges refuse --fields, before any call" "$(: >"$STUB_DIR/calls"; iss create --title T --body-file "$TMP/body.md" --fields '{"a":1}' | jq -r .error) $(grep -c POST "$STUB_DIR/calls")" "issue create failed: --fields is Jira-only: issues here have labels, not fields 0"
 eq "gitlab: a label with a comma is refused" "$(iss create --title T --body-file "$TMP/body.md" --label 'a,b' | jq -r .error | grep -c 'contains a comma')" 1
 
+echo "[forgejo]"
+cfg '{"version":1,"forge":"github","tracker":{"kind":"forgejo","project":"acme/app"}}'
+eq "needs tracker.url" "$(iss get --key 1 | jq -r .error | grep -c 'needs tracker.url')" 1
+cfg '{"version":1,"forge":"github","tracker":{"kind":"forgejo","url":"https://fj.example"}}'
+eq "needs tracker.project" "$(iss get --key 1 | jq -r .error | grep -c 'needs tracker.project')" 1
+cfg '{"version":1,"forge":"github","tracker":{"kind":"forgejo","url":"https://fj.example/","project":"acme/app"}}'
+eq "a missing token names the env var" "$(iss get --key 1 | jq -r .error | grep -c 'set \$FORGEJO_TOKEN')" 1
+export FORGEJO_TOKEN='f"tok'
+FC="curl -K - -sS --fail-with-body -X"; FU="https://fj.example/api/v1/repos/acme/app"; FO="https://fj.example/api/v1/orgs/acme/labels"
+fj() { jq -c '{number:.n, title:"T", body:.b, state:(.s // "open"), labels:[.l[] | {id:1, name:.}], html_url:"u", pull_request:.pr}'; }
+echo '[]' | fx none.json
+jq -n '{n:20, b:"Do it.\n\nPart of #9\nBlocked by #3", l:["bug","target:api","parent:9"]}' | fj | fx fj-20.json
+stub_reset; rule "$FC GET * $FU/issues/20" fj-20.json
+eq "get: a null pull_request is an issue" "$(iss get --key 20 | jq -c '[.key,.target,.parent,.blocked_by]')" '["#20","api","#9",["#3"]]'
+eq "the token reaches curl on stdin, escaped" "$(cat "$STUB_DIR"/stdin.*)" 'header = "Authorization: token f\"tok"'
+eq "... and never in argv" "$(grep -c 'f"tok' "$STUB_DIR/calls")" 0
+jq -n '{n:5, b:"", l:[], pr:{merged:false}}' | fj | fx fj-pr.json
+stub_reset; rule "$FC GET * $FU/issues/5" fj-pr.json
+eq "a pull request is refused" "$(iss get --key 5 | jq -r .error)" "issue get failed: #5 is a pull request, not an issue"
+
+echo '[{"id":1,"name":"bug"}]' | fx fj-l1.json; echo '[{"id":2,"name":"target:api"}]' | fx fj-l2.json
+echo '[{"id":3,"name":"parent:9"}]' | fx fj-lo.json; echo '{"id":4,"name":"status:To Do"}' | fx fj-ln.json
+labels_ok() { rule "$FC GET * $FU/labels?limit=50&page=*" fj-l1.json,fj-l2.json,none.json; rule "$FC GET * $FO?limit=50&page=*" fj-lo.json,none.json; rule "$FC POST * $FU/labels -H*" fj-ln.json; }
+stub_reset; labels_ok; rule "$FC POST * $FU/issues -H*" fj-20.json
+out=$(iss create --title T --body-file "$TMP/body.md" --target api --status "To Do" --parent 9 --blocked-by 3 --label bug)
+eq "create: label ids, from every page, the organization, and a new label" "$(data_of "$FU/issues" | jq -c '.labels | sort')" '[1,2,3,4]'
+eq "create: only the label that is nowhere is created" "$(called "-X POST") $(data_of "$FU/labels" | jq -r .name)" "2 status:To Do"
+eq "create: body carries the link lines" "$(data_of "$FU/issues" | jq -r .body)" "Do it.${NL}${NL}Part of #9${NL}Blocked by #3"
+eq "create: returns the issue" "$(jq -r .key <<<"$out")" "#20"
+no_unmatched "forgejo create"
+stub_reset; rule "$FC GET * $FU/labels?*" - 22; rule "$FC POST *" fj-ln.json
+iss create --title T --body-file "$TMP/body.md" --label bug >/dev/null
+eq "create: labels that can't be read stop it before any write" "$(called "-X POST")" 0
+stub_reset; labels_ok; rule "$FC GET * $FO?*" - 22; rule "$FC POST * $FU/issues -H*" fj-20.json
+iss create --title T --body-file "$TMP/body.md" >/dev/null
+eq "create: no labels, no label calls" "$(called /labels)" 0
+
+jq -n '{n:21, b:"", l:["bug","status:Ready"]}' | fj | fx fj-21.json
+stub_reset; labels_ok; rule "$FC GET * $FU/issues/21" fj-21.json; rule "$FC PUT * $FU/issues/21/labels -H*" -; rule "$FC PATCH * $FU/issues/21 -H*" -
+iss transition --key 21 --to "To Do" >/dev/null
+eq "transition: the label set replaced, by id, old status gone" "$(data_of issues/21/labels)" '{"labels":[1,4]}'
+eq "transition: not closed unless asked" "$(called "-X PATCH")" 0
+stub_reset; labels_ok; rule "$FC GET * $FU/issues/21" fj-21.json; rule "$FC PUT * $FU/issues/21/labels -H*" -; rule "$FC PATCH * $FU/issues/21 -H*" -
+iss transition --key 21 --to "To Do" --close >/dev/null
+eq "--close closes" "$(data_of '"state"')" '{"state":"closed"}'
+no_unmatched "forgejo transition"
+
+stub_reset; rule "$FC GET * $FU/issues/20" fj-20.json; rule "$FC PATCH * $FU/issues/20 -H*" -
+iss link --blocker 7 --blocked 20 >/dev/null
+eq "link: a Blocked by line appended" "$(data_of issues/20 | jq -r .body)" "Do it.${NL}${NL}Part of #9${NL}Blocked by #3${NL}Blocked by #7"
+printf 'New' >"$TMP/up.md"; iss update --key 20 --body-file "$TMP/up.md" >/dev/null
+eq "update: link lines kept" "$(data_of issues/20 | jq -r .body)" "New${NL}${NL}Part of #9${NL}Blocked by #3"
+iss update --key 20 --title "New title" >/dev/null
+eq "update: a title alone" "$(data_of issues/20)" '{"title":"New title"}'
+no_unmatched "forgejo link/update"
+
+{ jq -n '{n:30, b:"", l:["parent:9","status:Ready"]}' | fj; jq -n '{n:33, b:"", l:["bug"]}' | fj; jq -n '{n:31, b:"", l:["parent:9"], pr:{}}' | fj; } | jq -sc . | fx fj-c1.json
+jq -n '{n:32, b:"", s:"closed", l:["parent:9"]}' | fj | jq -sc . | fx fj-c2.json
+echo '[{"user":{"login":"ann"},"created_at":"t1","body":"X"}]' | fx fj-cm.json
+stub_reset; rule "$FC GET * $FU/issues?labels=parent:9&state=all&type=issues&limit=50&page=*" fj-c1.json,fj-c2.json,none.json
+rule "$FC GET * $FU/issues/20/comments" fj-cm.json; rule "$FC GET * $FU/issues/20" fj-20.json
+eq "children: every page, only this parent's, no pull requests" "$(iss children --key 9 | jq -c 'map([.key,.status])')" '[["#30","Ready"],["#32","closed"]]'
+eq "get --comments" "$(iss get --key 20 --comments | jq -c .comments)" '[{"author":"ann","created":"t1","body":"X"}]'
+echo '{"id":77,"html_url":"https://x/c77"}' | fx fj-c.json; rule "$FC POST * $FU/issues/20/comments -H*" fj-c.json
+eq "comment: key, id, url" "$(iss comment --key 20 --body-file "$TMP/up.md")" '{"key":"#20","id":"77","url":"https://x/c77"}'
+no_unmatched "forgejo children/comments"
+echo '{"message":"token is required"}' | fx fj-401.json; stub_reset; rule "$FC GET *" fj-401.json 22
+eq "a refusal carries Forgejo's reason" "$(iss get --key 20 | jq -r .error)" "issue get failed: Forgejo refused GET repos/acme/app/issues/20: token is required"
+
 echo "[jira]"
 cat >"$P/.claude/agent-flow.json" <<'EOF'
 { "version": 1, "forge": "gitlab",

@@ -67,6 +67,7 @@ th=()
 [ "$issues" = true ] && th+=("$forge issues are enabled on $slug")
 [ -n "${ATLASSIAN_API_TOKEN:-}" ] && th+=("ATLASSIAN_API_TOKEN is set (Jira over REST)")
 [ -n "${ATLASSIAN_USER_EMAIL:-}" ] && th+=("ATLASSIAN_USER_EMAIL is set")
+[ -n "${FORGEJO_TOKEN:-}" ] && th+=("FORGEJO_TOKEN is set (Forgejo issues)")
 for f in "$ROOT/.mcp.json" "$ROOT/.claude/settings.json"; do
   [ -f "$f" ] && grep -qiE 'atlassian|jira' "$f" && th+=("$(basename "$f") mentions Jira/Atlassian")
 done

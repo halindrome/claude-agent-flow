@@ -102,7 +102,7 @@ these differences:
      pass it with `--fields`.
    - The body is the scope, then a **How to Verify** section built from the ticket's Verify JSON:
      Setup / Steps / Expected, as flat bullet lists in the tracker's own markup (Jira: wiki
-     markup, `h3.` and `*`; GitHub and GitLab: Markdown). Keep the bullets flat: QA lifts the
+     markup, `h3.` and `*`; GitHub, GitLab, Forgejo: Markdown). Keep the bullets flat: QA lifts the
      Expected bullets as acceptance criteria.
    - Then `issue link --blocker A --blocked B` for each blocks edge.
    - A body that names other plan tickets (`T1`) gets their keys once they exist:

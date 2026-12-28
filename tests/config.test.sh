@@ -145,7 +145,7 @@ bad_case() { # $1 label, $2 local-layer JSON, $3 expected stderr fragment
 bad_case "unknown top-level key (typo)" '{ "taregts": {} }' "unknown top-level key: taregts"
 bad_case "forge prefix is not a forge" '{ "forge": "git" }' "forge must be gitlab or github"
 bad_case "bad tracker kind" '{ "tracker": { "kind": "linear" } }' "tracker.kind"
-for k in jira github gitlab none; do
+for k in jira github gitlab forgejo none; do
   echo "{ \"tracker\": { \"kind\": \"$k\" }, \"forge\": \"github\" }" >"$NOCFG/.claude/agent-flow.local.json"
   eq "tracker.kind $k validates (with a github forge)" "$(rc --root "$NOCFG" validate)" 0
 done
