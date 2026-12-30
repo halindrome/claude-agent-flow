@@ -1,3 +1,20 @@
 {
-  "targets": { "default": { "worktree": true } }
+  "targets": {
+    "default": {
+      "worktree": true
+    }
+  },
+  "qa_agent": {
+    "token_env": "",
+    "token_file": "~/.config/qa-panel/github-qa-token",
+    "expected_username": "Halindrome-qa",
+    "approval": {
+      "min_clean_round_by_target": [
+        {
+          "target_branch": "epic/*",
+          "min_clean_round": 1
+        }
+      ]
+    }
+  }
 }
