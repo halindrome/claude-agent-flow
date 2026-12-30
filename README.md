@@ -1,44 +1,79 @@
 # agent-flow
 
-An epic planner, a coordinator, and ticket implementers for Claude Code. The planner splits an
-epic into small tickets with How to Verify sections. The main session coordinates. Implementers
-each work one ticket in their own git worktree, up to an open change request. The coordinator then
-waits for CI while a QA tool reviews the change request, and nothing merges until both pass.
+**Give Claude Code a ticket or a whole epic, and get back reviewed change requests.**
 
-- `/agent-flow:init` sets up a project. It detects the forge (GitLab or GitHub), the tracker
-  (Jira, GitHub issues, GitLab issues, or none), and the targets, then writes
-  `.claude/agent-flow.json`.
-- `/agent-flow:doctor` checks that a project is ready. It is read-only.
-- `/agent-flow:run <epic or ticket>...` coordinates the work.
+agent-flow is a Claude Code plugin. It plans the work, builds each ticket in its own git worktree, and has
+a separate QA tool review every change. It merges only where you allow it, and asks you about the rest.
 
-**Claude can start `run` itself.** In a project with `.claude/agent-flow.json`, a session-start hook
-(`bin/session-context`) tells Claude to use the flow when you ask for a ticket or epic to be
-implemented, and to offer it once when an investigation turns into a code change. Say "do it here"
-to skip it. Other projects see nothing.
+```mermaid
+flowchart LR
+    P[Plan] --> Y{{You approve}}
+    Y --> B[Build]
+    B --> R[QA and CI]
+    R -- findings --> B
+    R --> G{Gate}
+    G -- allowed --> M([Merged])
+    G -- the rest --> U{{You decide}}
+```
 
-**Needs:** bash, jq, git, and `gh` or `glab`, logged in. QA rounds use the qa-panel plugin;
-without it, set `qa.adapter` to `none` and a person reviews every change request.
+## Why use it
 
-**Permissions:** run it in auto mode rather than bypass. The flow's actions are named scripts,
-merges are limited to `autonomy.may_merge_into` and the QA gate, and protected branches, gated
-paths, and production stop for a person, so auto mode rarely gets in the way. It also stops
-what bypass would let through (an agent skipping the repo's git hooks, for example).
+- **The author never reviews its own work.** A separate QA tool checks each change against the ticket.
+- **Tickets run in parallel.** Each has its own worktree, so your checkout is left alone.
+- **You set the limits.** The list of branches it may merge into starts empty. Protected branches, gated
+  paths, and production always wait for you.
+- **Some results need your eyes.** Label a ticket `needs-user-approval`, and it won't merge until you've
+  looked at the result.
+- **It works with your tools.** Code on GitHub or GitLab. Tickets in Jira, in GitHub, GitLab, or Forgejo
+  issues, or in a plain plan file.
 
-**A directory marketplace is live.** When the marketplace is a local checkout of this repo, recent
-Claude Code (seen on 2.1.355) reads the plugin straight from that folder, so new sessions get
-whatever is saved there, committed or not. Try changes out in a separate worktree. To see which copy is used,
-run `claude plugin list`: "Read from" names the folder. Without that line, the plugin runs from a
-copy in Claude Code's cache. To refresh the copy, bump `version` in `.claude-plugin/plugin.json` and
-`marketplace.json`, then run `claude plugin marketplace update <marketplace>` and
-`claude plugin update agent-flow@<marketplace>`. Either way, start a new session afterwards.
+## Install
 
-**Docs:**
+You need Claude Code, `bash`, `jq`, `git`, and either `gh` or `glab`, logged in.
 
-- how it works, and how well: `docs/HOW-IT-WORKS.md`
-- configuration: `docs/CONFIG.md`
-- tickets in Jira, GitHub, GitLab, or Forgejo, through one `issue` command: `docs/TRACKERS.md`
-- the contract with the agents: `docs/AGENTS.md`
+```
+claude plugin marketplace add halindrome/claude-agent-flow
+claude plugin install agent-flow@halindrome-flow
+```
 
-Tests: `tests/run.sh`.
+QA reviews use the [qa-panel](https://github.com/halindrome/qa-panel) plugin:
 
-License: MIT, see `LICENSE`.
+```
+claude plugin marketplace add halindrome/qa-panel
+claude plugin install qa-panel@halindrome
+```
+
+Without it, set `qa.adapter` to `none`, and a person reviews every change request.
+
+## Quick start
+
+Start a new Claude Code session in your project:
+
+1. **Set it up:** `/agent-flow:init` finds your code host, tracker, and test commands, asks about the
+   rest, and writes `.claude/agent-flow.json`.
+2. **Check it:** `/agent-flow:doctor` lists anything that isn't ready. It changes nothing.
+3. **Run it:** `/agent-flow:run ABC-12`, with your own ticket or epic.
+
+You can also just ask Claude to implement a ticket. In a project that's set up, it uses the flow by
+itself, and offers it when an investigation turns into a code change. Say "do it here" to skip it.
+
+**Permissions:** use auto mode, not bypass. The flow is built from named scripts that rarely need a
+prompt, and auto mode still stops things bypass would allow, such as an agent skipping your git hooks.
+
+## How well does it work?
+
+Over 114 merged change requests in December 2026, each took 2.3 QA rounds on average. That's one person's
+projects with nothing to compare against, so read
+[what the numbers do and don't show](docs/HOW-IT-WORKS.md#results-so-far).
+
+## Learn more
+
+- [How it works](docs/HOW-IT-WORKS.md): the roles, the life of a ticket, and when it stops for you
+- [Configuration](docs/CONFIG.md): the settings in `.claude/agent-flow.json`
+- [Trackers](docs/TRACKERS.md): setting up Jira, GitHub, GitLab, or Forgejo tickets
+- [Agents](docs/AGENTS.md): what the coordinator and the agents tell each other
+- [Working on agent-flow](docs/DEVELOPING.md): tests, and running from a local checkout
+
+## License
+
+[MIT](LICENSE)
