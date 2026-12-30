@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "forge": "github",
+  "tracker": {
+    "kind": "github",
+    "in_progress": "In Progress",
+    "in_review": "In Review"
+  },
+  "targets": {
+    "agent-flow": {
+      "path": ".",
+      "qa_target": "",
+      "test": {
+        "narrow": "cd {wt} && for t in {tests}; do bash \"$t\" || exit 1; done",
+        "full": "bash {wt}/tests/run.sh",
+        "pass_pattern": "passed [0-9]+, failed 0",
+        "exit_status_reliable": true
+      }
+    }
+  },
+  "autonomy": {
+    "may_merge_into": [
+      "epic/*"
+    ]
+  }
+}
