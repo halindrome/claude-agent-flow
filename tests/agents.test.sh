@@ -37,8 +37,20 @@ echo "[frontmatter]"
 for f in "${AG[@]}"; do
   n=$(basename "$f" .md)
   eq "$n: name matches the file" "$(awk '/^name:/{print $2; exit}' "$f")" "$n"
-  eq "$n: description and tools present" "$(grep -c -E '^(description|tools): .+' "$f")" 2
+  eq "$n: has a description" "$(grep -c -E '^description: .+' "$f")" 1
+  eq "$n: no tools list, so it inherits the session's tools" "$(grep -c '^tools:' "$f")" 0
+  for t in Agent Workflow; do
+    eq "$n: cannot use $t" "$(grep '^disallowedTools:' "$f" | grep -c -w "$t")" 1
+  done
 done
+for t in Edit NotebookEdit; do
+  eq "epic-planner: cannot use $t" "$(grep '^disallowedTools:' "${AG[1]}" | grep -c -w "$t")" 1
+done
+
+echo "[no setup's tools]"
+# The user's own rules say which navigation and context tools to use.
+hits=$(grep -rniE 'codebase-memory|\bcmm\b|context[-_ ]?mode|ctx_|intent=|get_architecture|search_graph|get_code_snippet|trace_path|search_code|query_graph|list_projects|index_repository' agents skills)
+eq "the agents and skills name no code navigation or context tool" "$hits" ""
 
 echo "[skills]"
 SK=$(find skills -name '*.md' | sort)
@@ -67,10 +79,5 @@ for f in $SK; do case $f in */SKILL.md)
 eq "only init is user-only: Claude must be able to see and start run" "$(grep -l 'disable-model-invocation: true' $SK)" skills/init/SKILL.md
 ledger='| key | state | CR | head | round | last verdict | next action |'
 eq "the planner's ledger has the coordinator's columns" "$(grep -l -F "$ledger" agents/epic-planner.md skills/run/SKILL.md | wc -l | tr -d ' ')" 2
-
-echo "[shared blocks stay identical]"
-blk() { awk '/^--- copy from here ---$/{p=1} p; /^--- copy to here ---$/{p=0}' "$1"; }
-eq "the navigation block is the same in both agents" "$(blk "${AG[0]}" | shasum)" "$(blk "${AG[1]}" | shasum)"
-eq "... and present" "$(blk "${AG[0]}" | grep -c 'Code navigation (MANDATORY)')" 1
 
 finish

@@ -88,8 +88,8 @@ these differences:
 
 1. Leave plan mode first. The planner inherits it, and in plan mode it can't write the plan file.
    Move the epic or the planning ticket to `tracker.in_progress` (if set).
-2. Make sure each repo the epic touches has a code index (CMM `list_projects`, otherwise
-   `index_repository` on its root once). Without one, the planner grounds tickets on text search.
+2. If the session's code navigation tool keeps an index, make sure each repo the epic touches has
+   one (index its root once if not). Without one, the planner grounds tickets on text search.
 3. Spawn `agent-flow:epic-planner` with Flow, Project root, Epic, Base branch (the epic branch),
    and Plan file `<plans>/<key_lc>.md`.
 4. Show the user the tickets, the tracks, and the **Needs approval** list. Nothing is created
