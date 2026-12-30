@@ -52,7 +52,7 @@ The coordinator is the bottleneck: a long run compacts you. So:
   `.claude/agent-flow/plans/`), one per epic, `<key_lc>.md`. A single ticket gets one too, with
   one row. Its `## Ledger` table has one row per ticket:
   `| key | state | CR | head | round | last verdict | next action |`. Update the row on every state
-  change (spawned, mr-open, round N clean/findings, fixed, approved, merged, blocked). After a
+  change (spawned, mr-open, round N clean/findings, fixed, awaiting user, approved, merged, blocked). After a
   compaction, read the ledger first and trust it over the summary. Then re-read
   `references/qa-rounds.md` before the next QA step: compaction drops it.
 - **The tracker follows the ledger.** Each ledger state has a tracker status (table below), and a
@@ -64,7 +64,7 @@ The coordinator is the bottleneck: a long run compacts you. So:
   |---|---|
   | run starts: the epic, or the planning ticket | `tracker.in_progress` |
   | spawned (implementer started) | `tracker.in_progress` |
-  | mr-open, in QA, approved, merged into the epic branch | `tracker.in_review` |
+  | mr-open, in QA, awaiting user, approved, merged into the epic branch | `tracker.in_review` |
   | merged into the base (epic children: when the epic merges) | `tracker.ready_for_qa` (§6) |
 - **Mechanics go through the scripts, one call each.** Never paste a preflight file, a note, or a
   pipeline listing into the conversation. Run each script as its own Bash call: no loops, and no
@@ -100,6 +100,8 @@ these differences:
      It adds `tracker.required_fields` itself, and copies `tracker.inherit_fields` from the
      parent. If the tracker refuses a create for a missing field, ask the user for the value and
      pass it with `--fields`.
+   - A ticket whose plan has a `User looks at:` line also gets `--label needs-user-approval`, and
+     that line in its body. See **Tickets that wait for the user** (§5).
    - The body is the scope, then a **How to Verify** section built from the ticket's Verify JSON:
      Setup / Steps / Expected, as flat bullet lists in the tracker's own markup (Jira: wiki
      markup, `h3.` and `*`; GitHub, GitLab, Forgejo: Markdown). Keep the bullets flat: QA lifts the
@@ -199,6 +201,7 @@ You may merge only when all of these hold:
 - the QA gate approved;
 - CI is green on the head;
 - the branch is current with its base;
+- the ticket is not labelled `needs-user-approval`. `qa gate --merge` enforces this too;
 - the target branch matches `autonomy.may_merge_into`. `qa gate --merge` enforces this, and it
   never merges into `branches.protected`.
 
@@ -208,9 +211,26 @@ Never act on your own for:
 - an epic → base CR;
 - any CR into a protected branch;
 - a production deploy;
+- a ticket that waits for the user;
 - a stop the QA tool marks as diminishing returns.
 
 Show the user the gate result. They approve, or tell you to.
+
+**Tickets that wait for the user.** The label `needs-user-approval` marks a ticket whose result only
+the user can judge: how something looks, sounds, or reads. The user can add it to any ticket, at
+any time. QA runs as usual. After a clean round and a gate-only pass:
+
+1. Set the ledger to `awaiting user`, and tell the user what to look at (the ticket's
+   `User looks at:` line), where it is (the CR, and the worktree or a build of it), and the head
+   sha QA passed. Go on with other tickets: whatever this one blocks stays blocked.
+2. **They approve** by merging the CR, or by removing the label and telling you. If they removed the
+   label, run the gate again with `--approve --merge`. **Never remove the label yourself**, and
+   never merge around the gate. Then §6.
+3. **They want changes:** relay them to the implementer like a round's findings. The new head needs
+   its own QA round, and then the user looks again.
+
+With `tracker.kind` `none` there is no label for the script to check: the plan's `User looks at:`
+line is the mark, you hold the merge yourself, and the user approves by telling you.
 
 ## 6. After the merge
 

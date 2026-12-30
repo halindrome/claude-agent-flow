@@ -10,9 +10,9 @@ like refer to that skill.
 
 | Step | Op |
 |---|---|
-| preflight | `qa start --target T --cr N [--ticket KEY]` |
+| preflight | `qa start --target T --cr N --ticket KEY` |
 | post the round note | `qa post-note --cr N --scratch Q --note PATH [--fixes-file F] [--fix-commit SHA]` |
-| approval gate | `qa gate --cr N --scratch Q --round-blocking true\|false [--approve [--merge]]` |
+| approval gate | `qa gate --cr N --scratch Q --round-blocking true\|false [--approve [--merge]] [--ticket KEY]` |
 | CI wait | `ci-wait --target T --cr N --sha SHA [--retry-failed]`, in the background. Exit 5 (`superseded`) means a newer push replaced SHA: not a CI failure; the wait on the new head is the one that counts |
 
 ## Start the round
@@ -58,6 +58,8 @@ children compose".
 
 Once `ci-wait` has reported green on the head, run `qa gate --round-blocking false`, which is gate-only.
 
+- **The ticket is labelled `needs-user-approval`:** stop at gate-only and follow "Tickets that wait
+  for the user" (SKILL.md §5).
 - **Into a branch `autonomy.may_merge_into` allows:** if the gate approves, add `--approve --merge`.
 - **Into anything else:** show the user the gate result. Only after they say yes, run `--approve`.
   A person merges.

@@ -44,7 +44,8 @@ ticket ────────────────────────�
    reviews again. Minor findings outside production code are noted, not fixed, because each fix
    needs another review.
 4. **Merge.** All of these must hold: QA approved, CI is green on that exact commit, the branch is
-   current with its base, and the target branch is on your allowed list. The list starts empty.
+   current with its base, the target branch is on your allowed list, and the ticket isn't marked as
+   waiting for you. The list starts empty.
 5. **Clean up.** The worktree and branch are removed, unless they hold work that was never merged.
    The ticket moves on in the tracker, with a comment saying what to check after deploy.
 
@@ -53,6 +54,9 @@ ticket ────────────────────────�
 - a merge into a protected branch, or an epic into its base
 - a change to a path the project marked as gated
 - a product decision, or anything in production
+- a ticket labelled `needs-user-approval`: one whose result only you can judge, such as a design or
+  a video. The planner proposes these, and you can label any ticket yourself. After QA passes, you
+  look at the result, then merge it or remove the label. Tickets it blocks wait until then
 - review that has stopped converging
 
 ## Why it is built this way

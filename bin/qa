@@ -9,10 +9,11 @@
 #   qa post-note --cr N --scratch Q --note PATH [--fixes-file F] [--fix-commit SHA]...
 #       Posts the round note as the QA agent and checks the author. Exit 1 = wrong author.
 #   qa gate      --cr N --scratch Q --round-blocking true|false [--approve] [--merge]
-#                [--schema-ack B] [--deferred-exit B] [--deferred-note-url U]
+#                [--ticket KEY] [--schema-ack B] [--deferred-exit B] [--deferred-note-url U]
 #       Gate only by default. --approve approves as the QA agent, pinned to the gated sha.
 #       --merge (needs --approve) merges pinned to it, only into a branch config allows
-#       (autonomy.may_merge_into, never branches.protected). Exit 0 / 1 refused / 2 action failed.
+#       (autonomy.may_merge_into, never branches.protected), and never for a ticket labelled
+#       needs-user-approval. KEY defaults to the one given to qa start. Exit 0 / 1 refused / 2 action failed.
 #   qa cleanup   --checkout DIR
 #       Removes finished rounds' leftovers on DIR (the QA tool decides what is finished).
 # Every command: [--root DIR]. One JSON line on stdout.

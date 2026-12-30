@@ -170,6 +170,38 @@ eq "... before the gate ran or anything was approved" "$(grep -c gate "$LOG") $(
 eq "--merge without --approve" "$(qa gate --cr 7 --scratch "$Q" --round-blocking false --merge | jq -r .error)" "--merge requires --approve"
 eq "--round-blocking is required" "$(qa gate --cr 7 --scratch "$Q" | jq -r .error)" "qa gate: missing --round-blocking"
 
+echo "[gate: a ticket that waits for the user]"
+LOCAL="$P/.claude/agent-flow.local.json"
+echo '{ "tracker": { "kind": "github", "project": "acme/issues", "host": "gh.corp" } }' >"$LOCAL"
+fx held.json <<<'{"number":12,"title":"t","body":"","state":"open","labels":[{"name":"needs-user-approval"}],"html_url":"u"}'
+fx free.json <<<'{"number":12,"title":"t","body":"","state":"open","labels":[{"name":"bug"}],"html_url":"u"}'
+merge_rules() { # ISSUE-FIXTURE [EXIT]
+  stub_reset; : >"$LOG"; rule "glab api *merge_requests/7" mr.json
+  rule "gh api *issues/12" "$1" "${2:-0}"
+  rule "glab api *merge_requests/7/approve -X POST -f sha=bbb" -
+  rule "glab api *merge_requests/7/approvals" approvals-ok.json
+  rule "glab api *merge_requests/7/merge -X PUT -f sha=bbb *" merged.json
+}
+gate7() { FAKE_GATE=$(gate_json approve pass) qa gate --cr 7 --scratch "$Q" --round-blocking false "$@"; }
+untouched() { echo "$(grep -c gate "$LOG") $(called approve) $(called /merge\ )"; }
+merge_rules held.json; out=$(gate7 --ticket 12 --approve --merge); rc=$?
+eq "marked ticket: merge refused" "$rc $(jq -r .error <<<"$out" | grep -c 'needs-user-approval')" "2 1"
+eq "... before the gate ran or anything was approved" "$(untouched)" "0 0 0"
+merge_rules held.json; out=$(gate7 --ticket 12); rc=$?
+eq "marked ticket: gate-only still answers" "$rc $(jq -r .decision <<<"$out")" "0 approve"
+merge_rules free.json; out=$(gate7 --ticket 12 --approve --merge); rc=$?
+eq "unmarked ticket: merged" "$rc $(jq -r .merged <<<"$out")" "0 true"
+merge_rules free.json 1; out=$(gate7 --ticket 12 --approve --merge); rc=$?
+eq "tracker lookup fails: merge refused, nothing approved" "$rc $(jq -r .error <<<"$out" | grep -c 'could not read ticket 12') $(untouched)" "2 1 0 0 0"
+merge_rules held.json; out=$(gate7 --approve --merge); rc=$?
+eq "no ticket known: merge refused, nothing approved" "$rc $(jq -r .error <<<"$out" | grep -c 'pass --ticket') $(untouched)" "2 1 0 0 0"
+merge_rules held.json; qa start --target api --cr 7 --ticket 12 >/dev/null; : >"$LOG"
+out=$(gate7 --approve --merge); rc=$?
+eq "the ticket given to qa start is remembered" "$rc $(jq -r .error <<<"$out" | grep -c 'needs-user-approval') $(untouched)" "2 1 0 0 0"
+qa start --target api --cr 7 >/dev/null
+eq "... and not carried into a later round started without one" "$(gate7 --approve --merge | jq -r .error | grep -c 'pass --ticket')" 1
+rm "$LOCAL"
+
 echo "[post-note]"
 fx note-qa.json <<<'{"id":4242,"author":{"username":"qa-bot"}}'
 fx note-dev.json <<<'{"id":4242,"author":{"username":"dev"}}'

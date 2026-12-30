@@ -108,7 +108,7 @@ af_qa_start() {
     jq -nc --arg q "$(jq -r '.qa_scratch // ""' "$out")" '{outcome:"error", rc:1, qa_scratch:$q, error:"worktree: true is set but preflight did not review in a worktree (no target_worktree): the shared checkout may have been switched to the CR branch. Check it before going on"}'
     rm -f "$out" "$err"; return 0
   fi
-  q=$(jq -r '.qa_scratch // empty' "$out"); [ -n "$q" ] && [ -d "$q" ] && printf '%s\n' "$root" >"$q/flow-root"
+  q=$(jq -r '.qa_scratch // empty' "$out"); [ -n "$q" ] && [ -d "$q" ] && { printf '%s\n' "$root" >"$q/flow-root"; printf '%s\n' "$QA_TICKET" >"$q/flow-ticket"; }
   head=$(af_forge_cr_get "$D" "$QA_CR" | jq -r .head_sha)
   tree=$(jq -r '.target_abs // empty' "$out"); [ -n "$tree" ] || tree=$D
   co=$(git -C "$tree" rev-parse HEAD 2>/dev/null || echo "")
@@ -165,6 +165,10 @@ af_qa_gate() {
   # the merge permission is decided from config before anything is approved
   if [ "$QA_MERGE" = 1 ] && ! af_may_merge "$tgt"; then
     af_die "the flow may not merge into $tgt (autonomy.may_merge_into / branches.protected): a person merges it. Nothing was approved."
+  fi
+  if [ "$QA_MERGE" = 1 ]; then
+    [ -n "$QA_TICKET" ] || QA_TICKET=$(cat "$q/flow-ticket" 2>/dev/null)
+    af_qa_user_hold "$QA_TICKET"
   fi
   g=$(cd "$tree" && bash "$QAP/lib/gate-approve.sh" "$q" --round-blocking "$QA_RB" ${QA_GATE_ARGS[@]+"${QA_GATE_ARGS[@]}"})
   if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$g"; then

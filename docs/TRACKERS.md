@@ -59,6 +59,12 @@ plan tier. They are not used until a live check on a scratch repo shows which ar
 **UNVERIFIED on GitLab:** the same ops have run only against stubs. GitLab documents that a new
 label is created on use, but this has not been checked live.
 
+## The `needs-user-approval` label
+
+On any tracker, `qa gate --merge` reads the ticket first and refuses while it has this label, or when
+the ticket can't be read. The user removes it, or merges the change request, to approve. The name is
+fixed. With `tracker.kind` `none` there is nothing to read, so the coordinator holds the merge.
+
 ## Forgejo
 
 Tickets only. `forge` must still be `gitlab` or `github`: the flow can't open, review, or merge

@@ -59,6 +59,12 @@ are their values. If a required field is missing, stop and ask.
    - **Verify JSON** in the shape `{"setup":[...],"steps":[...],"expected":[...]}`, as flat
      strings only.
 
+   - **`User looks at:`**, only when the result needs the user's own eyes or ears (a design, wording,
+     a video): what to open and what to judge. The merge then waits for them, and so does every
+     ticket this one blocks. Never put that judgement in `expected`: QA can't check it. Leave the
+     line out of every other ticket. It is not **Needs approval**, which is settled before any
+     ticket exists.
+
    QA lifts `expected` as acceptance criteria, so every Expected must be observable. Verify each
    target the way its notes say. Without notes, a target with tests verifies through a named test
    file and its command; a UI target verifies through a route and an interaction. Steps name narrow
@@ -107,6 +113,7 @@ Base branch: <branch>   Revision: R1
 - Key: (coordinator fills in)  Type / Target / router value
 - Scope / Out of scope / Files / symbols
 - Verify JSON: ```json {...} ```
+- User looks at: <what to open, what to judge> (only when the user must approve the result)
 ```
 Leave the Ledger table empty: the coordinator fills it in, one row per ticket.
 
