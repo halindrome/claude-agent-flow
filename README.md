@@ -24,8 +24,8 @@ flowchart LR
   paths, and production always wait for you.
 - **Some results need your eyes.** Label a ticket `needs-user-approval`, and it won't merge until you've
   looked at the result.
-- **It works with your tools.** Code on GitHub or GitLab. Tickets in Jira, in GitHub, GitLab, or Forgejo
-  issues, or in a plain plan file.
+- **It works with your tools.** Code on GitHub or GitLab (Forgejo isn't supported for code yet). Tickets
+  in Jira, in GitHub, GitLab, or Forgejo issues, or in a plain plan file.
 
 ## Install
 
