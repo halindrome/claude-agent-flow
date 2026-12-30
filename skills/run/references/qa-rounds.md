@@ -109,6 +109,8 @@ Once `ci-wait` has reported green on the head, run `qa gate --round-blocking fal
    - that the implementer applied it.
 
    Then run `qa post-note … --fixes-file F --fix-commit <full sha>`. It must print `ok: true`.
+   `qa_identity: false` means preflight verified no QA token: the note was posted from the user's
+   own account, with qa-panel's "Automated QA review" banner, and the gate will refuse to approve.
 6. **Step 3D:** run round N+1 when all of these hold:
    - the round wasn't clean;
    - fixes were applied;
