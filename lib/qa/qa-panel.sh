@@ -57,9 +57,13 @@ _qap_tree() {
   case $tp in /*) printf '%s\n' "$tp" ;; "") printf '%s\n' "$root" ;; *) printf '%s\n' "$root/$tp" ;; esac
 }
 
+_qap_token_ok() { jq -e '.qa_token_ok == true' "$1/preflight.json" >/dev/null 2>&1; }
+
 # QA token: env named by preflight.json first, then its file. Printed for capture, never logged.
+# Nothing unless preflight verified it: an unverified token must not be sent anywhere.
 _qap_token() {
   local q=$1 e f t=""
+  _qap_token_ok "$q" || return 0
   e=$(jq -r '.qa_token_env // empty' "$q/preflight.json"); f=$(jq -r '.qa_token_file // empty' "$q/preflight.json")
   [ -n "$e" ] && t=$(printenv "$e" 2>/dev/null || true)
   [ -n "$t" ] || { [ -n "$f" ] && t=$(tr -d '[:space:]' <"${f/#\~/$HOME}" 2>/dev/null); }
@@ -129,14 +133,18 @@ af_qa_start() {
 
 af_qa_post_note() {
   QAP=$(_qap_dir) || af_fail "$QAP"; _qap_need forge.sh
-  local q=$QA_SCRATCH n=$QA_NOTE s tok tree proj exp url au first=1
+  local q=$QA_SCRATCH n=$QA_NOTE s tok id=false ok=false tree proj exp url au first=1
   [ -f "$n" ] || af_die "note not found: $n"
   [ -z "$QA_FIXES" ] || [ -f "$QA_FIXES" ] || af_die "fixes file not found: $QA_FIXES"
   for s in ${QA_SHAS[@]+"${QA_SHAS[@]}"}; do
     printf %s "$s" | grep -Eq '^[0-9a-f]{40}$' || af_die "fix commit must be a full 40-char sha: $s"
   done
   # every check runs before the note is touched, so a failed run can simply be retried
-  tok=$(_qap_token "$q"); [ -n "$tok" ] || af_die "QA token did not resolve; not posting as the developer"
+  # no verified identity: an empty token posts as the user, and qa-panel labels the note as automated
+  tok=$(_qap_token "$q")
+  if _qap_token_ok "$q"; then
+    id=true; [ -n "$tok" ] || af_die "QA token did not resolve; not posting as the developer"
+  fi
   tree=$(_qap_tree "$q") || af_fail "$tree"
   proj=$(jq -r .project "$q/preflight.json"); exp=$(jq -r .expected_qa_user "$q/preflight.json")
   if [ -n "$QA_FIXES" ] && ! grep -q '^### Fixes applied this round' "$n"; then { printf '\n'; cat "$QA_FIXES"; } >>"$n"; fi
@@ -150,8 +158,9 @@ af_qa_post_note() {
          forge_post_note "$proj" "$QA_CR" "$n" "$tok" ) || af_die "post failed"
   url=$(printf '%s\n' "$url" | grep -Eo 'https?://[^ ]+' | tail -n 1)
   au=$(af_forge_comment_author "$tree" "$QA_CR" "$url") || au=""
-  jq -nc --arg u "$url" --arg a "$au" --arg e "$exp" '{posted:true, url:$u, author:$a, ok:($a==$e)}'
-  [ "$au" = "$exp" ] || exit 1
+  if [ "$id" = true ]; then [ "$au" = "$exp" ] && ok=true; else [ -n "$au" ] && ok=true; fi
+  jq -nc --arg u "$url" --arg a "$au" --argjson i "$id" --argjson o "$ok" '{posted:true, url:$u, author:$a, qa_identity:$i, ok:$o}'
+  [ $ok = true ] || exit 1
 }
 
 af_qa_gate() {

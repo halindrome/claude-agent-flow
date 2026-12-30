@@ -5,7 +5,7 @@
 # The flow never reads a QA tool's files itself; only its adapter does. Every adapter implements
 # (arguments come from bin/qa's parsed flags, in the QA_* globals):
 #   af_qa_start      -> one JSON line: {outcome: ok|ask|stop|error, rc, round, head, branch_moved, ...}
-#   af_qa_post_note  -> {posted, url, author, ok}
+#   af_qa_post_note  -> {posted, url, author, qa_identity, ok}
 #   af_qa_gate       -> {decision, fails, sha, target, approved_by, merged, merge_commit}
 #                       exit 0 passed (and every requested action done), 1 refused, 2 action failed
 #   af_qa_cleanup    -> {removed, kept, ...}: leftovers of finished rounds on a checkout

@@ -7,7 +7,9 @@
 #       name. Honour `outcome`: ok = go on, ask = ask the user, stop/error = stop.
 #       `branch_moved: true` means the tool pushed to the branch: CI must be awaited again.
 #   qa post-note --cr N --scratch Q --note PATH [--fixes-file F] [--fix-commit SHA]...
-#       Posts the round note as the QA agent and checks the author. Exit 1 = wrong author.
+#       Posts the round note as the QA agent and checks the author. When preflight verified no QA
+#       token, posts from your own account, labelled as an automated review, and says so with
+#       `qa_identity: false`. Exit 1 (`ok: false`) = wrong author, or one that can't be read.
 #   qa gate      --cr N --scratch Q --round-blocking true|false [--approve] [--merge]
 #                [--ticket KEY] [--schema-ack B] [--deferred-exit B] [--deferred-note-url U]
 #       Gate only by default. --approve approves as the QA agent, pinned to the gated sha.

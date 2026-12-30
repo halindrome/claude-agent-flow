@@ -16,7 +16,7 @@ echo "preflight cwd=$(pwd -P) args=$*" >>"$FAKE_LOG"
 mkdir -p "$FAKE_SCRATCH"
 cat >"$FAKE_SCRATCH/preflight.json" <<JSON
 {"target_path":"${FAKE_TARGET_PATH:-}","project":"grp/api","expected_qa_user":"qa-bot",
- "qa_token_env":"FAKE_QA_TOKEN","qa_token_file":"/nonexistent"}
+ "qa_token_env":"FAKE_QA_TOKEN","qa_token_file":"/nonexistent","qa_token_ok":true}
 JSON
 printf '{"qa_scratch":"%s","target_worktree":'"${FAKE_TWT:-false}"',"round":2,"review_mode":"manager","approval_eligible":true,"sync":{"pushed":true,"head_sha":"bbb","reason":"merged target"},"diff_scope":{"is_tiny":false,"total_changed":120},"pipeline_status":"success","schema":{"detected":false},"sast":{"gate_state":"pass"},"warnings":[],"contract":{"candidate_tickets":["ABC-1","ABC-9"]},"manager_brief_path":"/b","effective_min_clean_round":1}\n' "$FAKE_SCRATCH"
 exit "${FAKE_PF_RC:-0}"
@@ -27,7 +27,7 @@ printf '%s\n' "$FAKE_GATE"; [ "$(printf '%s' "$FAKE_GATE" | jq -r .decision)" = 
 EOF
 cat >"$QAP/lib/forge.sh" <<'EOF'
 forge_init() { echo "forge_init $*" >>"$FAKE_LOG"; }
-forge_post_note() { echo "post $1 $2 tok=$4 body=$(tr '\n' '|' <"$3")" >>"$FAKE_LOG"; echo "$FAKE_NOTE_URL"; }
+forge_post_note() { echo "post $1 $2 tok=$4 body=$(tr '\n' '|' <"$3")" >>"$FAKE_LOG"; echo "$FAKE_NOTE_URL"; [ "${FAKE_POST_FAIL:-0}" = 0 ]; }
 # a name collision: if this leaked into the flow, the author check would read "clobbered"
 af_forge_comment_author() { echo clobbered; }
 EOF
@@ -211,19 +211,45 @@ S1=$(printf 'a%.0s' $(seq 40))
 stub_reset; rule "glab api *merge_requests/7/notes/4242" note-qa.json; : >"$LOG"
 out=$(qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md" --fixes-file "$TMP/fixes.md" --fix-commit "$S1"); rc=$?
 eq "posted as the QA agent: exit 0, author checked from the posted note's own id" "$rc $(jq -c '[.author,.ok]' <<<"$out")" '0 ["qa-bot",true]'
+eq "... and says it used the QA identity" "$(jq -c .qa_identity <<<"$out")" true
 eq "qa-panel's poster got the QA token" "$(grep -c 'tok=qa-secret' "$LOG")" 1
 eq "qa-panel's sourced functions did not leak into the flow" "$(jq -r .author <<<"$out")" qa-bot
 qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md" --fixes-file "$TMP/fixes.md" --fix-commit "$S1" >/dev/null
 eq "a retry does not append the fixes or trailer twice" "$(grep -c 'Fixes applied' "$TMP/note.md") $(grep -c "^QA-Fix-Commit: $S1\$" "$TMP/note.md")" "1 1"
 stub_reset; rule "glab api *merge_requests/7/notes/4242" note-dev.json
-qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md" >/dev/null; rc=$?
-eq "posted under the wrong author: exit 1" "$rc" 1
+out=$(qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md"); rc=$?
+eq "posted under the wrong author: exit 1, not ok" "$rc $(jq -c '[.qa_identity,.ok]' <<<"$out")" "1 [true,false]"
 cp "$TMP/note.md" "$TMP/note.before"
 out=$(qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md" --fixes-file "$TMP/fixes.md" --fix-commit abc123)
 eq "a short sha is refused" "$(jq -r .error <<<"$out")" "fix commit must be a full 40-char sha: abc123"
 eq "... before the note is touched" "$(cmp -s "$TMP/note.md" "$TMP/note.before" && echo same)" same
-out=$(FAKE_QA_TOKEN= qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md")
+cp "$TMP/note.md" "$TMP/note.before"; : >"$LOG"
+out=$(FAKE_QA_TOKEN= qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md" --fixes-file "$TMP/fixes.md" --fix-commit "$(printf 'b%.0s' $(seq 40))")
 eq "no QA token: refused, never posts as the developer" "$(jq -r .error <<<"$out")" "QA token did not resolve; not posting as the developer"
+eq "... before the note is touched or posted" "$(cmp -s "$TMP/note.md" "$TMP/note.before" && echo same) $(grep -c '^post' "$LOG")" "same 0"
+
+echo "[a token preflight did not verify]"
+cp "$Q/preflight.json" "$TMP/preflight.ok"
+printf 'file-secret\n' >"$TMP/qa-token"
+jq --arg f "$TMP/qa-token" '.qa_token_ok=false | .qa_token_file=$f' "$TMP/preflight.ok" >"$Q/preflight.json"
+printf '## Round 2\nclean\n' >"$TMP/note.md"
+stub_reset; rule "glab api *merge_requests/7/notes/4242" note-dev.json; : >"$LOG"
+out=$(qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md"); rc=$?
+eq "posted without a QA identity: exit 0, ok, the real author" "$rc $(jq -c '[.posted,.qa_identity,.ok,.author]' <<<"$out")" '0 [true,false,true,"dev"]'
+eq "qa-panel's poster got an empty token" "$(grep -c 'tok= body=' "$LOG")" 1
+eq "the stored token is sent nowhere" "$(cat "$LOG" "$STUB_DIR/calls" "$STUB_DIR/tokens" 2>/dev/null | grep -cE 'qa-secret|file-secret')" 0
+for i in 1 2; do
+  out=$(FAKE_POST_FAIL=1 qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md" --fixes-file "$TMP/fixes.md" --fix-commit "$S1"); rc=$?
+done
+eq "a failed post is an error" "$rc $(jq -r .error <<<"$out")" "2 post failed"
+eq "... and running it again adds the fixes and trailer only once" "$(grep -c 'Fixes applied' "$TMP/note.md") $(grep -c "^QA-Fix-Commit: $S1\$" "$TMP/note.md")" "1 1"
+stub_reset; rule "glab api *merge_requests/7/notes/4242" - 1
+out=$(qa post-note --cr 7 --scratch "$Q" --note "$TMP/note.md"); rc=$?
+eq "no QA identity and an unreadable author: not ok" "$rc $(jq -c .ok <<<"$out")" "1 false"
+merge_rules free.json
+out=$(gate7 --approve --merge); rc=$?
+eq "the gate never approves or merges without a verified token" "$rc $(called approve) $(called /merge\ )" "2 0 0"
+cp "$TMP/preflight.ok" "$Q/preflight.json"
 
 echo "[cleanup]"
 : >"$LOG"; out=$(qa cleanup --checkout "$API")
