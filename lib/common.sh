@@ -17,6 +17,9 @@ af_fail() { printf '%s\n' "$1"; exit 2; }
 # af_timeout SECONDS CMD...: a hard timeout (macOS has no timeout(1)).
 af_timeout() { local s=$1; shift; perl -e 'alarm shift; exec @ARGV' "$s" "$@"; }
 
+# af_ver_ge A B: 0 if dotted version A >= B, compared as numbers (first three fields).
+af_ver_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$2" ]; }
+
 af_init() {
   local r
   if [ -n "${1:-}" ]; then r=$(bash "$AF_CONFIG" --root "$1" root 2>&1) || af_die "$r"

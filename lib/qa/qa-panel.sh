@@ -32,7 +32,6 @@ _qap_dir() {
 }
 _qap_need() { [ -f "$QAP/lib/$1" ] || af_die "qa-panel at $QAP has no lib/$1 (too old?)"; }
 _qap_version() { jq -r '.version // "0"' "$1/.claude-plugin/plugin.json" 2>/dev/null || echo 0; }
-_ver_ge() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)" = "$2" ]; }   # $1 >= $2
 QAP_WORKTREE_MIN=0.6.0   # first qa-panel with targets.<t>.worktree (and qa-cleanup.sh, ci-wait.sh)
 
 # qa-panel's own config layers, deep-merged: its defaults, <its config dir>/config.json,
@@ -100,7 +99,7 @@ af_qa_start() {
     wt=$(_qap_cfg "$QAP" | jq -r --arg t "$qt" '.targets[$t].worktree // false')
     if [ "$wt" = true ]; then
       v=$(_qap_version "$QAP")
-      _ver_ge "$v" "$QAP_WORKTREE_MIN" || af_die "qa-panel target $qt sets worktree: true, but qa-panel $v at $QAP is older than $QAP_WORKTREE_MIN and would check the CR branch out in the shared checkout. Nothing ran. Point AF_QA_PANEL_DIR or qa.dir at a newer qa-panel"
+      af_ver_ge "$v" "$QAP_WORKTREE_MIN" || af_die "qa-panel target $qt sets worktree: true, but qa-panel $v at $QAP is older than $QAP_WORKTREE_MIN and would check the CR branch out in the shared checkout. Nothing ran. Point AF_QA_PANEL_DIR or qa.dir at a newer qa-panel"
     fi
   else root=$D; fi
   out=$(mktemp); err=$(mktemp)
@@ -207,7 +206,7 @@ af_qa_gate() {
 af_qa_check() {
   local d v cfg wtok=true; d=$(_qap_dir) || { jq -nc --arg e "$(jq -r .error <<<"$d")" '[{check:"qa", status:"fail", detail:$e}]'; return 0; }
   v=$(_qap_version "$d"); cfg=$(_qap_cfg "$d")
-  _ver_ge "$v" "$QAP_WORKTREE_MIN" || wtok=false
+  af_ver_ge "$v" "$QAP_WORKTREE_MIN" || wtok=false
   jq -nc --arg d "$d" --arg v "$v" --arg min "$QAP_WORKTREE_MIN" --argjson wtok "$wtok" --argjson qc "$cfg" --argjson tg "$(af_get targets 2>/dev/null || echo '{}')" '
     [{check:"qa", status:"ok", detail:"qa-panel \($v) at \($d)"}]
     + [ $tg | to_entries[] | .key as $t | .value as $v

@@ -17,6 +17,13 @@ say() { # CHECK STATUS DETAIL
 err() { jq -r '.error // empty' <<<"$1" 2>/dev/null || printf '%s' "$1"; }   # the message of a captured af_die
 done_() { jq -nc --argjson o $NOK --argjson w $NWARN --argjson f $NFAIL '{summary:{ok:$o, warn:$w, fail:$f}}'; [ $NFAIL -eq 0 ]; exit $?; }
 
+# --- jq: every check below, and the flow itself, runs on it -----------------------------------------
+JQ_MIN=1.7   # 1.6: `jq -e` exits 0 on empty input, which sends the QA gate down the wrong branch
+raw=$(jq --version 2>/dev/null)
+if ! [[ $raw =~ ^jq-([0-9]+(\.[0-9]+)*) ]]; then say jq fail "cannot read a version from 'jq --version' (got '$raw'); $JQ_MIN or newer is required"
+elif af_ver_ge "${BASH_REMATCH[1]}" "$JQ_MIN"; then say jq ok "jq ${BASH_REMATCH[1]}"
+else say jq fail "jq ${BASH_REMATCH[1]} found, $JQ_MIN or newer is required"; fi
+
 # --- config ----------------------------------------------------------------------------------------
 if v=$(bash "$AF_CONFIG" --root "$AF_ROOT" validate 2>&1); then say config ok "$AF_ROOT/.claude/agent-flow.json"
 else say config fail "$v"; done_; fi

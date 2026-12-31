@@ -21,6 +21,7 @@ Leave out the ok lines unless the user asks; give their count instead. Fixes by 
 
 | check | fix |
 |---|---|
+| `jq` | install jq 1.7 or newer; a distribution's own package can be older (Debian 12 ships 1.6), so take it from the jq releases page there |
 | `config` | the problems listed; edit `.claude/agent-flow.json` (or rerun `/agent-flow:init`) |
 | `config-shared` (warn) | the config is gitignored, so teammates and fresh clones lack it; commit it unless that is deliberate |
 | `notes` | a notes file named in config is missing: create it or fix the path |
