@@ -3,14 +3,14 @@
   "owner": { "name": "Shane McCarron" },
   "metadata": {
     "description": "The agent-flow plugin, served from its working directory",
-    "version": "0.1.9"
+    "version": "0.1.10"
   },
   "plugins": [
     {
       "name": "agent-flow",
       "source": "./",
       "description": "Epic planner, coordinator, and ticket-implementer flow driven through a QA tool to merge.",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "author": { "name": "Shane McCarron" },
       "category": "development",
       "keywords": ["agents", "epic", "worktree", "qa"]
