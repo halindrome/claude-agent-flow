@@ -29,7 +29,7 @@ flowchart LR
 
 ## Install
 
-You need Claude Code, `bash`, `jq`, `git`, and either `gh` or `glab`, logged in.
+You need Claude Code, `bash`, `jq` 1.7 or newer, `git`, and either `gh` or `glab`, logged in.
 
 ```
 claude plugin marketplace add halindrome/claude-agent-flow

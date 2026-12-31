@@ -80,7 +80,7 @@ rm "$P/.gitignore"
 cp "$P/.claude/agent-flow.json" "$TMP/good.json"
 jq '.tracker.kind = "redmine"' "$TMP/good.json" >"$P/.claude/agent-flow.json"
 setup_ok; out=$(doc); rc=$?
-eq "invalid config: fail, stop there, exit 1" "$(st config "$out") $(grep -c check <<<"$out") $rc" "fail 1 1"
+eq "invalid config: fail, stop there, exit 1" "$(st config "$out") $(grep -c check <<<"$out") $rc" "fail 2 1"
 jq 'del(.tracker.url)' "$TMP/good.json" >"$P/.claude/agent-flow.json"
 setup_ok; out=$(doc)
 eq "jira without tracker.url: fail, with the fix" "$(det tracker "$out")" "tracker.kind jira needs tracker.url (https://<site>.atlassian.net)"
@@ -132,4 +132,24 @@ eq "an extra remote: warned" "$(jq -r 'select(.detail // "" | startswith("remote
 jq 'del(.forge)' "$TMP/good.json" >"$P/.claude/agent-flow.json"
 out=$(doc); rc=$?
 eq "no forge: a fail row and exit 1, not a crash" "$rc $(st forge "$out") $(jq -r '.summary.fail // empty' <<<"$out")" "1 fail 1"
+echo "[jq version]"
+cp "$TMP/good.json" "$P/.claude/agent-flow.json"
+REAL_JQ=$(command -v jq)
+cat >"$STUB_DIR/bin/jq" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = --version ] && { echo "\$FAKE_JQ_VERSION"; exit 0; }
+exec "$REAL_JQ" "\$@"
+EOF
+chmod +x "$STUB_DIR/bin/jq"
+jqv() { setup_ok; FAKE_JQ_VERSION=$1 doc; }
+out=$(jqv jq-1.6); rc=$?
+eq "jq 1.6: fail, exit 1" "$(st jq "$out") $rc" "fail 1"
+eq "... names the version found and the minimum" "$(det jq "$out")" "jq 1.6 found, 1.7 or newer is required"
+eq "... checked before the config" "$(head -n 1 <<<"$out" | jq -r .check)" jq
+for v in jq-1.7 jq-1.7.1-apple jq-1.8.2 jq-1.10; do
+  eq "$v: ok" "$(st jq "$(jqv "$v")")" ok
+done
+out=$(jqv jq-master); rc=$?
+eq "a version with no number: fail, exit 1" "$(st jq "$out") $rc" "fail 1"
+rm -f "$STUB_DIR/bin/jq"
 finish
